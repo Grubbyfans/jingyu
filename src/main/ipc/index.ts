@@ -1,0 +1,135 @@
+import { app, dialog, ipcMain, shell } from 'electron'
+import type { CommitParams, SettingsPatch } from '@shared/types'
+import { APP_VERSION, normalizeAppDisplayName } from '@shared/constants'
+import { COPY } from '@shared/copy'
+import * as repo from '../database/repo'
+import * as library from '../services/library'
+import * as reader from '../services/reader'
+import { applyThemeSource, getMainWindow } from '../window'
+
+function titleOrDefault(title: string | undefined): string {
+  const settings = repo.readSettings()
+  const value = (title ?? settings.defaultConversationTitle ?? '').trim()
+  return (value || '新会话').slice(0, 80)
+}
+
+export function registerIpc(): void {
+  ipcMain.handle('app:info', () => ({
+    platform: process.platform,
+    version: APP_VERSION,
+    dataDir: app.getPath('userData')
+  }))
+
+  ipcMain.handle('app:openDataDir', async () => {
+    await shell.openPath(app.getPath('userData'))
+  })
+
+  ipcMain.handle('dialog:openBooks', async () => {
+    const result = await dialog.showOpenDialog({
+      title: COPY.composer.attach,
+      buttonLabel: COPY.composer.attach,
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: 'EPUB / TXT', extensions: ['epub', 'txt'] },
+        { name: 'EPUB', extensions: ['epub'] },
+        { name: 'TXT', extensions: ['txt'] }
+      ]
+    })
+    return result.canceled ? [] : result.filePaths
+  })
+
+  ipcMain.handle('library:list', () => library.listBooks())
+  ipcMain.handle('library:get', (_e, bookId: string) => library.getBookDetail(bookId))
+  ipcMain.handle('library:chapters', (_e, bookId: string) => repo.getChapterMetas(bookId))
+  ipcMain.handle('library:import', (_e, paths: string[]) => library.importBooks(paths ?? []))
+  ipcMain.handle('library:reparseEncoding', (_e, bookId: string, encoding: string) =>
+    library.reparseEncoding(bookId, encoding)
+  )
+  ipcMain.handle('library:delete', (_e, bookId: string, deleteConversations: boolean) =>
+    library.deleteBook(bookId, deleteConversations)
+  )
+
+  ipcMain.handle('projects:list', () => repo.listProjects())
+  ipcMain.handle('projects:create', (_e, name: string) => repo.createProject(name ?? ''))
+  ipcMain.handle('projects:rename', (_e, id: string, name: string) =>
+    repo.renameProject(id, name ?? '')
+  )
+  ipcMain.handle('projects:remove', (_e, id: string) => repo.deleteProject(id))
+  ipcMain.handle('projects:move', (_e, id: string, delta: number) =>
+    repo.moveProject(id, delta)
+  )
+
+  ipcMain.handle('conversations:list', () => repo.listConversations())
+  ipcMain.handle('conversations:get', (_e, id: string) => repo.getConversation(id))
+  ipcMain.handle('conversations:create', (_e, bookId: string, title?: string) => {
+    const book = repo.getBook(bookId)
+    if (!book) throw new Error('书籍不存在')
+    return repo.createConversation(
+      bookId,
+      title?.trim() ? title.trim().slice(0, 80) : titleOrDefault(book.title)
+    )
+  })
+  ipcMain.handle('conversations:rename', (_e, id: string, title: string) => {
+    const value = (title ?? '').trim()
+    if (!value) throw new Error('会话名称不能为空')
+    return repo.renameConversation(id, value.slice(0, 120))
+  })
+  ipcMain.handle('conversations:remove', (_e, id: string) => {
+    repo.deleteConversation(id)
+    const settings = repo.readSettings()
+    if (settings.lastConversationId === id) {
+      repo.writeSettings({ lastConversationId: null })
+    }
+  })
+  ipcMain.handle('conversations:clearMessages', (_e, id: string) =>
+    repo.clearConversationMessages(id)
+  )
+  ipcMain.handle('conversations:startOver', (_e, id: string) => repo.resetConversation(id))
+  ipcMain.handle('conversations:jumpToChapter', (_e, id: string, chapterIndex: number) => {
+    const conv = repo.getConversation(id)
+    const total = repo.getChapterCount(conv.bookId)
+    if (chapterIndex < 0 || chapterIndex >= total) throw new Error('章节不存在')
+    return repo.jumpConversationToChapter(id, chapterIndex)
+  })
+  ipcMain.handle('conversations:touch', (_e, id: string) => repo.touchConversation(id))
+  ipcMain.handle('conversations:setPinned', (_e, id: string, pinned: boolean) =>
+    repo.setConversationPinned(id, !!pinned)
+  )
+  ipcMain.handle('conversations:setArchived', (_e, id: string, archived: boolean) =>
+    repo.setConversationArchived(id, !!archived)
+  )
+  ipcMain.handle('conversations:moveToProject', (_e, id: string, projectId: string | null) =>
+    repo.moveConversationToProject(id, projectId || null)
+  )
+
+  ipcMain.handle(
+    'chat:history',
+    (_e, conversationId: string, beforeSeq: number | null, limit: number) =>
+      repo.getHistory(conversationId, beforeSeq, limit)
+  )
+  ipcMain.handle('chat:addUserMessage', (_e, conversationId: string, content: string) => {
+    const text = (content ?? '').trim()
+    if (!text) throw new Error('消息内容不能为空')
+    return repo.addUserMessage(conversationId, text)
+  })
+  ipcMain.handle('chat:acquireChunk', (_e, conversationId: string) =>
+    reader.acquireChunk(conversationId)
+  )
+  ipcMain.handle('chat:commit', (_e, params: CommitParams) => reader.commitChunk(params))
+  ipcMain.handle('chat:regenerateRange', (_e, messageId: string) => repo.getRegenerateRange(messageId))
+  ipcMain.handle('chat:undoLast', (_e, conversationId: string, messageId: string) =>
+    repo.undoLastAssistant(conversationId, messageId)
+  )
+
+  ipcMain.handle('settings:get', () => repo.readSettings())
+  ipcMain.handle('settings:update', (_e, patch: SettingsPatch) => {
+    const nextPatch = patch ? { ...patch } : {}
+    if (nextPatch.appDisplayName !== undefined) {
+      nextPatch.appDisplayName = normalizeAppDisplayName(nextPatch.appDisplayName)
+    }
+    const next = repo.writeSettings(nextPatch)
+    if (nextPatch.theme) applyThemeSource(next.theme)
+    if (nextPatch.appDisplayName) getMainWindow()?.setTitle(nextPatch.appDisplayName)
+    return next
+  })
+}

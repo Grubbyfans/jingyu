@@ -1,0 +1,40 @@
+appId: com.jingyu.reader
+productName: JingYu
+copyright: Copyright © 2026 JingYu
+directories:
+  buildResources: build
+  output: release
+files:
+  - out/**/*
+  - package.json
+  - node_modules/**/*
+asar: true
+asarUnpack:
+  - node_modules/better-sqlite3/**
+npmRebuild: true
+mac:
+  category: public.app-category.books
+  icon: build/icon.icns
+  identity: null
+  target:
+    - target: dmg
+      arch:
+        - arm64
+  extendInfo:
+    CFBundleDisplayName: JingYu
+  artifactName: JingYu-${version}-${arch}.${ext}
+dmg:
+  title: JingYu ${version}
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: JingYu-${version}-${arch}-setup.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: JingYu

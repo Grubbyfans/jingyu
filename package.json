@@ -1,0 +1,44 @@
+{
+  "name": "jingyu",
+  "version": "0.1.0",
+  "description": "JingYu - 本地文档对话式阅读器",
+  "main": "./out/main/index.js",
+  "author": "JingYu",
+  "license": "MIT",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "start": "electron-vite preview",
+    "build": "electron-vite build",
+    "typecheck:node": "tsc -p tsconfig.node.json --noEmit",
+    "typecheck:web": "vue-tsc -p tsconfig.web.json --noEmit",
+    "typecheck": "npm run typecheck:node && npm run typecheck:web",
+    "postinstall": "electron-builder install-app-deps",
+    "samples": "node scripts/make-samples.cjs",
+    "selftest": "esbuild scripts/selftest.ts --bundle --platform=node --format=cjs --outfile=out/selftest.cjs --alias:@shared=./src/shared --external:better-sqlite3 --external:chardet --external:iconv-lite --external:jszip --external:cheerio && node out/selftest.cjs",
+    "dist:mac": "electron-vite build && electron-builder --mac",
+    "dist:win": "electron-vite build && electron-builder --win",
+    "dist:dir": "electron-vite build && electron-builder --dir"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.7.0",
+    "chardet": "^2.0.0",
+    "cheerio": "1.0.0-rc.12",
+    "iconv-lite": "^0.6.3",
+    "jszip": "^3.10.1",
+    "pinia": "^2.3.0",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^20.17.9",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8",
+    "electron-vite": "^2.3.0",
+    "typescript": "^5.7.2",
+    "vite": "^5.4.11",
+    "vue-tsc": "^2.1.10"
+  }
+}

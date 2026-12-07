@@ -1,0 +1,97 @@
+import type { ContentWidth, OutputSpeed, Settings } from './types'
+
+export const APP_NAME = 'JingYu'
+export const APP_VERSION = '0.1.0'
+export const APP_ID = 'com.jingyu.reader'
+export const APP_DATA_DIR = 'JingYu'
+export const MAX_APP_DISPLAY_NAME = 20
+
+export function normalizeAppDisplayName(value: unknown): string {
+  const raw = typeof value === 'string' ? value.trim() : ''
+  const name = Array.from(raw).slice(0, MAX_APP_DISPLAY_NAME).join('')
+  return name || APP_NAME
+}
+
+export const CHUNK_SIZE_OPTIONS = [200, 300, 500, 800, 1000, 1500] as const
+export const DEFAULT_CHUNK_SIZE = 500
+
+export interface SpeedPreset {
+  key: OutputSpeed
+  label: string
+  /** characters per second */
+  cps: number | null
+  hint: string
+}
+
+export const SPEED_PRESETS: SpeedPreset[] = [
+  { key: 'instant', label: '瞬时', cps: null, hint: '一次显示全部' },
+  { key: 'slow', label: '慢速', cps: 22, hint: '约 22 字/秒' },
+  { key: 'normal', label: '标准', cps: 65, hint: '约 65 字/秒' },
+  { key: 'fast', label: '快速', cps: 140, hint: '约 140 字/秒' },
+  { key: 'custom', label: '自定义', cps: null, hint: '在输出设置中调整' }
+]
+
+export interface ResponseStyle {
+  key: 'concise' | 'standard' | 'detailed'
+  label: string
+  size: number
+  hint: string
+}
+
+export const RESPONSE_STYLES: ResponseStyle[] = [
+  { key: 'concise', label: '精简', size: 300, hint: '约 300 字 / 次' },
+  { key: 'standard', label: '标准', size: 500, hint: '约 500 字 / 次' },
+  { key: 'detailed', label: '详尽', size: 900, hint: '约 900 字 / 次' }
+]
+
+export interface ContentWidthOption {
+  key: ContentWidth
+  label: string
+  px: number | null
+}
+
+export const CONTENT_WIDTHS: ContentWidthOption[] = [
+  { key: 'compact', label: '紧凑', px: 620 },
+  { key: 'standard', label: '标准', px: 780 },
+  { key: 'wide', label: '宽屏', px: 960 },
+  { key: 'auto', label: '自动适应', px: null }
+]
+
+export const TXT_ENCODINGS = [
+  { key: 'utf8', label: 'UTF-8' },
+  { key: 'utf8-bom', label: 'UTF-8 BOM' },
+  { key: 'gbk', label: 'GBK' },
+  { key: 'gb18030', label: 'GB18030' },
+  { key: 'utf16le', label: 'UTF-16 LE' },
+  { key: 'utf16be', label: 'UTF-16 BE' },
+  { key: 'big5', label: 'Big5' }
+]
+
+export const DEFAULT_SETTINGS: Settings = {
+  theme: 'system',
+  appDisplayName: APP_NAME,
+  chunkSize: DEFAULT_CHUNK_SIZE,
+  outputSpeed: 'normal',
+  customSpeed: 90,
+  thinkingDelay: true,
+  defaultPrompt: '继续',
+  fontSize: 15,
+  lineHeight: 1.75,
+  contentWidth: 'standard',
+  defaultConversationTitle: '新会话',
+  sidebarCollapsed: false,
+  sidebarWidth: 256,
+  lastConversationId: null,
+  windowBounds: null,
+  hasSeenWelcome: false,
+  pinnedOpen: true,
+  projectsOpen: true,
+  recentOpen: true,
+  archivedOpen: false,
+  collapsedProjects: []
+}
+
+export const MAX_IMPORT_FILE_MB = 200
+export const MIN_SIDEBAR_WIDTH = 224
+export const MAX_SIDEBAR_WIDTH = 420
+export const DEFAULT_SIDEBAR_WIDTH = 256

@@ -1,0 +1,165 @@
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'PingFang SC',
+    'Microsoft YaHei', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+
+  /* Layout */
+  --rail-width: 56px;
+  --panel-width: 256px;
+  --titlebar-height: 52px;
+  --content-max: 780px;
+  --composer-max: 788px;
+  --content-padding-x: 32px;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* Radii */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-2xl: 24px;
+  --radius-pill: 999px;
+
+  /* Typography */
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 15px;
+  --text-lg: 17px;
+  --text-xl: 20px;
+  --text-2xl: 26px;
+  --text-leading: 1.7;
+
+  /* Controls */
+  --control-h-sm: 28px;
+  --control-h: 32px;
+  --control-h-lg: 36px;
+  --control-radius: 9px;
+
+  /* Motion */
+  --dur-fast: 120ms;
+  --dur-normal: 180ms;
+  --dur-slow: 260ms;
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* Layers */
+  --z-menu: 80;
+  --z-dialog: 90;
+  --z-toast: 95;
+  --z-tooltip: 110;
+  --z-drop: 100;
+
+  --top-space: 52px;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+
+  --bg-app: #f3f3f1;
+  --bg-sidebar: #f3f3f1;
+  --bg-panel: #f3f3f1;
+  --bg-main: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-inset: #f5f5f3;
+  --bg-inset-strong: #ececea;
+  --bg-hover: rgba(17, 17, 16, 0.05);
+  --bg-active: rgba(17, 17, 16, 0.085);
+  --bg-selected: #e8e8e4;
+  --bg-user-bubble: #eef0f2;
+  --bg-code: #f5f5f3;
+  --bg-overlay: rgba(18, 18, 17, 0.3);
+  --bg-tooltip: #262624;
+  --bg-control: #ffffff;
+  --bg-control-hover: #f4f4f2;
+
+  --text-primary: #161615;
+  --text-secondary: #61615d;
+  --text-tertiary: #8c8c86;
+  --text-quaternary: #a8a8a2;
+  --text-inverse: #ffffff;
+  --text-tooltip: #f6f6f3;
+
+  --border: #e6e6e2;
+  --border-strong: #d7d7d2;
+  --border-subtle: #eeeeeb;
+
+  --accent: #2f7ef0;
+  --accent-hover: #1f6fe0;
+  --accent-soft: rgba(47, 126, 240, 0.12);
+  --accent-text: #1f6fe0;
+  --danger: #cf3d3d;
+  --danger-soft: rgba(207, 61, 61, 0.11);
+  --success: #2c9660;
+  --warning: #a97613;
+
+  --shadow-xs: 0 1px 1px rgba(0, 0, 0, 0.04);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.1);
+  --shadow-lg: 0 20px 56px rgba(0, 0, 0, 0.16);
+  --shadow-composer: 0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 30px rgba(0, 0, 0, 0.06);
+  --scrollbar: rgba(0, 0, 0, 0.16);
+  --scrollbar-hover: rgba(0, 0, 0, 0.3);
+  --focus-ring: 0 0 0 3px rgba(47, 126, 240, 0.18);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg-app: #1c1c1b;
+  --bg-sidebar: #1c1c1b;
+  --bg-panel: #1c1c1b;
+  --bg-main: #222221;
+  --bg-elevated: #2a2a28;
+  --bg-inset: #272725;
+  --bg-inset-strong: #333330;
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-active: rgba(255, 255, 255, 0.1);
+  --bg-selected: #30302e;
+  --bg-user-bubble: #30312f;
+  --bg-code: #2b2b29;
+  --bg-overlay: rgba(0, 0, 0, 0.52);
+  --bg-tooltip: #3b3b38;
+  --bg-control: #2a2a28;
+  --bg-control-hover: #34342f;
+
+  --text-primary: #ececea;
+  --text-secondary: #aeaea8;
+  --text-tertiary: #85857f;
+  --text-quaternary: #6c6c67;
+  --text-inverse: #161615;
+  --text-tooltip: #f3f3f0;
+
+  --border: #343431;
+  --border-strong: #454541;
+  --border-subtle: #2c2c2a;
+
+  --accent: #4a90f7;
+  --accent-hover: #6aa3f8;
+  --accent-soft: rgba(74, 144, 247, 0.18);
+  --accent-text: #8bb6f9;
+  --danger: #f07070;
+  --danger-soft: rgba(240, 112, 112, 0.16);
+  --success: #5dbf8d;
+  --warning: #dcae56;
+
+  --shadow-xs: 0 1px 1px rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42);
+  --shadow-lg: 0 20px 56px rgba(0, 0, 0, 0.55);
+  --shadow-composer: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 30px rgba(0, 0, 0, 0.35);
+  --scrollbar: rgba(255, 255, 255, 0.18);
+  --scrollbar-hover: rgba(255, 255, 255, 0.32);
+  --focus-ring: 0 0 0 3px rgba(74, 144, 247, 0.22);
+}
