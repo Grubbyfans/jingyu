@@ -1,7 +1,8 @@
 import { app, dialog, ipcMain, shell } from 'electron'
-import type { CommitParams, SettingsPatch } from '@shared/types'
+import type { CommitParams, JumpParams, SettingsPatch } from '@shared/types'
 import { APP_VERSION, normalizeAppDisplayName } from '@shared/constants'
 import { COPY } from '@shared/copy'
+import { backupDatabase } from '../database/db'
 import * as repo from '../database/repo'
 import * as library from '../services/library'
 import * as reader from '../services/reader'
@@ -10,7 +11,7 @@ import { applyThemeSource, getMainWindow } from '../window'
 function titleOrDefault(title: string | undefined): string {
   const settings = repo.readSettings()
   const value = (title ?? settings.defaultConversationTitle ?? '').trim()
-  return (value || '新会话').slice(0, 80)
+  return (value || '新对话').slice(0, 80)
 }
 
 export function registerIpc(): void {
@@ -41,13 +42,12 @@ export function registerIpc(): void {
   ipcMain.handle('library:list', () => library.listBooks())
   ipcMain.handle('library:get', (_e, bookId: string) => library.getBookDetail(bookId))
   ipcMain.handle('library:chapters', (_e, bookId: string) => repo.getChapterMetas(bookId))
+  ipcMain.handle('library:toc', (_e, bookId: string) => library.getToc(bookId))
   ipcMain.handle('library:import', (_e, paths: string[]) => library.importBooks(paths ?? []))
   ipcMain.handle('library:reparseEncoding', (_e, bookId: string, encoding: string) =>
     library.reparseEncoding(bookId, encoding)
   )
-  ipcMain.handle('library:delete', (_e, bookId: string, deleteConversations: boolean) =>
-    library.deleteBook(bookId, deleteConversations)
-  )
+  ipcMain.handle('library:delete', (_e, bookId: string) => library.deleteBook(bookId))
 
   ipcMain.handle('projects:list', () => repo.listProjects())
   ipcMain.handle('projects:create', (_e, name: string) => repo.createProject(name ?? ''))
@@ -61,14 +61,18 @@ export function registerIpc(): void {
 
   ipcMain.handle('conversations:list', () => repo.listConversations())
   ipcMain.handle('conversations:get', (_e, id: string) => repo.getConversation(id))
-  ipcMain.handle('conversations:create', (_e, bookId: string, title?: string) => {
-    const book = repo.getBook(bookId)
-    if (!book) throw new Error('书籍不存在')
-    return repo.createConversation(
-      bookId,
-      title?.trim() ? title.trim().slice(0, 80) : titleOrDefault(book.title)
-    )
-  })
+  ipcMain.handle(
+    'conversations:create',
+    (_e, bookId: string, title?: string, projectId?: string | null) => {
+      const book = repo.getBook(bookId)
+      if (!book) throw new Error('书籍不存在')
+      return repo.createConversation(
+        bookId,
+        title?.trim() ? title.trim().slice(0, 80) : titleOrDefault(book.title),
+        projectId || null
+      )
+    }
+  )
   ipcMain.handle('conversations:rename', (_e, id: string, title: string) => {
     const value = (title ?? '').trim()
     if (!value) throw new Error('会话名称不能为空')
@@ -116,9 +120,26 @@ export function registerIpc(): void {
     reader.acquireChunk(conversationId)
   )
   ipcMain.handle('chat:commit', (_e, params: CommitParams) => reader.commitChunk(params))
+  ipcMain.handle('chat:jumpToChapter', (_e, params: JumpParams) => {
+    if (!params?.conversationId) throw new Error(COPY.toc.jumpFailed)
+    const message = (params.message ?? '').trim()
+    if (!message) throw new Error(COPY.toc.jumpFailed)
+    const conv = repo.getConversation(params.conversationId)
+    const chapter = repo.getChapter(conv.bookId, params.chapterIndex)
+    if (!chapter) throw new Error(COPY.toc.jumpFailed)
+    return repo.jumpConversationKeepHistory(
+      params.conversationId,
+      params.chapterIndex,
+      params.charOffset,
+      message.slice(0, 200)
+    )
+  })
   ipcMain.handle('chat:regenerateRange', (_e, messageId: string) => repo.getRegenerateRange(messageId))
   ipcMain.handle('chat:undoLast', (_e, conversationId: string, messageId: string) =>
     repo.undoLastAssistant(conversationId, messageId)
+  )
+  ipcMain.handle('chat:removeTurn', (_e, conversationId: string, turnId: string) =>
+    repo.removeTurn(conversationId, turnId)
   )
 
   ipcMain.handle('settings:get', () => repo.readSettings())
@@ -131,5 +152,17 @@ export function registerIpc(): void {
     if (nextPatch.theme) applyThemeSource(next.theme)
     if (nextPatch.appDisplayName) getMainWindow()?.setTitle(nextPatch.appDisplayName)
     return next
+  })
+  ipcMain.handle('settings:pendingHistoryMigration', () => repo.isHistoryMigrationPending())
+  ipcMain.handle('settings:completeHistoryMigration', async (_e, accept: boolean) => {
+    if (!repo.isHistoryMigrationPending()) return { backupPath: null }
+    if (!accept) {
+      repo.markHistoryMigrationDone()
+      return { backupPath: null }
+    }
+    const backupPath = await backupDatabase()
+    repo.enforceHistoryRetentionAll(repo.readSettings().historyRetentionTurns)
+    repo.markHistoryMigrationDone()
+    return { backupPath }
   })
 }

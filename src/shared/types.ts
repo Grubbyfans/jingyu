@@ -22,6 +22,18 @@ export interface ChapterMeta {
   length: number
 }
 
+export interface TocEntry {
+  /** 目录内顺序（从 0 开始） */
+  index: number
+  title: string
+  /** 层级，0 为顶层（卷 / 篇 / 章） */
+  level: number
+  /** 目标章节索引；null 表示仅分组标题（卷名等）不可点击 */
+  chapterIndex: number | null
+  /** 目标章节正文内的字符偏移 */
+  charOffset: number
+}
+
 export interface Project {
   id: string
   name: string
@@ -65,6 +77,11 @@ export interface ChatMessage {
   status: MessageStatus
   createdAt: number
   seq: number
+  /** 同一次交互（用户请求 + 助手输出）共享的轮次标识 */
+  turnId: string | null
+  /** 该轮开始前的阅读位置，用于撤回时精确恢复 */
+  turnStartChapter: number | null
+  turnStartOffset: number | null
 }
 
 export interface Chunk {
@@ -123,13 +140,14 @@ export interface Settings {
   recentOpen: boolean
   archivedOpen: boolean
   collapsedProjects: string[]
+  /** 每个聊天保留的最近完整轮数 */
+  historyRetentionTurns: number
 }
 
 export type SettingsPatch = Partial<Settings>
 
 export interface ImportResult {
   book: Book
-  conversation: Conversation
   duplicate: boolean
 }
 
@@ -150,6 +168,7 @@ export interface HistoryPage {
 
 export interface CommitParams {
   conversationId: string
+  turnId: string
   chapterIndex: number
   startOffset: number
   content: string
@@ -161,11 +180,30 @@ export interface CommitParams {
 export interface CommitResult {
   message: ChatMessage
   conversation: Conversation
+  /** 因历史保留上限被清理掉的消息 */
+  removedMessageIds: string[]
+}
+
+export interface JumpParams {
+  conversationId: string
+  chapterIndex: number
+  charOffset: number
+  message: string
+}
+
+export interface JumpResult {
+  message: ChatMessage
+  conversation: Conversation
 }
 
 export interface UndoResult {
   message: ChatMessage
   conversation: Conversation
+  removedMessageIds: string[]
+}
+
+export interface RemoveTurnResult {
+  removedMessageIds: string[]
 }
 
 export interface RegenerateRange {
@@ -179,13 +217,18 @@ export interface RegenerateRange {
 }
 
 export interface DeleteBookResult {
-  deletedConversations: number
+  deleted: boolean
 }
 
 export interface ReparseResult {
   book: Book
-  resetConversations: number
+  affectedConversations: number
+  clearedMessages: number
   chapters: ChapterMeta[]
+}
+
+export interface HistoryMigrationResult {
+  backupPath: string | null
 }
 
 export interface AppInfo {
@@ -210,8 +253,9 @@ export interface JingyuApi {
     get(bookId: string): Promise<BookDetail>
     importPaths(paths: string[]): Promise<ImportResponse>
     reparseEncoding(bookId: string, encoding: string): Promise<ReparseResult>
-    deleteBook(bookId: string, deleteConversations: boolean): Promise<DeleteBookResult>
+    deleteBook(bookId: string): Promise<DeleteBookResult>
     chapters(bookId: string): Promise<ChapterMeta[]>
+    toc(bookId: string): Promise<TocEntry[]>
   }
   projects: {
     list(): Promise<Project[]>
@@ -223,7 +267,7 @@ export interface JingyuApi {
   conversations: {
     list(): Promise<Conversation[]>
     get(id: string): Promise<Conversation>
-    create(bookId: string, title?: string): Promise<Conversation>
+    create(bookId: string, title?: string, projectId?: string | null): Promise<Conversation>
     rename(id: string, title: string): Promise<Conversation>
     remove(id: string): Promise<void>
     clearMessages(id: string): Promise<void>
@@ -239,11 +283,15 @@ export interface JingyuApi {
     addUserMessage(conversationId: string, content: string): Promise<ChatMessage>
     acquireChunk(conversationId: string): Promise<Chunk>
     commit(params: CommitParams): Promise<CommitResult>
+    jumpToChapter(params: JumpParams): Promise<JumpResult>
+    removeTurn(conversationId: string, turnId: string): Promise<RemoveTurnResult>
     regenerateRange(messageId: string): Promise<RegenerateRange>
     undoLast(conversationId: string, messageId: string): Promise<UndoResult>
   }
   settings: {
     get(): Promise<Settings>
     update(patch: SettingsPatch): Promise<Settings>
+    pendingHistoryMigration(): Promise<boolean>
+    completeHistoryMigration(accept: boolean): Promise<HistoryMigrationResult>
   }
 }

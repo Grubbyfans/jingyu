@@ -23,13 +23,13 @@ function selectDocument(event: MouseEvent): void {
   }
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   ui.openMenu(rect.left, rect.bottom + 6, [
-    { section: COPY.composer.chooseDocument },
+    { section: COPY.chat.chooseDocument },
     ...library.books.map((book: Book) => ({
       label: book.title,
       icon: book.format === 'epub' ? 'bookOpen' : 'fileText',
       hint: book.format.toUpperCase(),
       action: () => {
-        void actions.openLatestForBook(book.id)
+        void actions.selectBookForDraft(book.id)
       }
     })),
     { divider: true },
@@ -110,13 +110,13 @@ function chooseRecent(event: MouseEvent): void {
       <p class="sub">{{ COPY.chat.emptySub }}</p>
 
       <div class="actions">
-        <button class="btn primary" @click="selectDocument">
-          <AppIcon :name="hasBooks ? 'bookOpen' : 'filePlus'" :size="16" />
-          {{ hasBooks ? COPY.chat.chooseDocument : COPY.chat.addFile }}
+        <button class="btn primary" @click="actions.startDraft()">
+          <AppIcon name="pencil" :size="16" />
+          {{ COPY.nav.newConversation }}
         </button>
-        <button v-if="hasBooks" class="btn" @click="addFile">
-          <AppIcon name="plus" :size="15" />
-          {{ COPY.chat.addFile }}
+        <button class="btn" @click="selectDocument">
+          <AppIcon :name="hasBooks ? 'bookOpen' : 'filePlus'" :size="15" />
+          {{ hasBooks ? COPY.chat.chooseDocument : COPY.chat.addFile }}
         </button>
       </div>
 

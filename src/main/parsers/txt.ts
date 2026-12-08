@@ -1,6 +1,6 @@
 import chardet from 'chardet'
 import iconv from 'iconv-lite'
-import type { ParsedBook, ParsedChapter } from './types'
+import type { ParsedBook, ParsedChapter, ParsedTocEntry } from './types'
 
 export interface TxtDecodeResult {
   text: string
@@ -95,13 +95,72 @@ export function decodeTxt(buf: Buffer, encoding?: string): TxtDecodeResult {
   return { text, encoding: key }
 }
 
-const CN_HEADING = /^(第[0-9一二三四五六七八九十百千万零〇两]+[章节回卷部篇集]\s*.{0,40}|序章.{0,30}|楔子.{0,30}|前言.{0,30}|引子.{0,30}|后记.{0,30}|尾声.{0,30}|番外.{0,40})$/
-const EN_HEADING = /^(chapter\s+[0-9ivxlcdm]+.*|part\s+[0-9ivxlcdm]+.*|prologue.*|epilogue.*|book\s+[0-9ivxlcdm]+.*)$/i
+/* --------------------------- 章节标题识别 --------------------------- */
 
-function isHeading(line: string): boolean {
-  const t = line.trim()
-  if (!t || t.length > 50) return false
-  return CN_HEADING.test(t) || EN_HEADING.test(t)
+const CN_NUMBER = '[0-9零〇一二三四五六七八九十百千万两]+'
+const SENTENCE_PUNCT = /[。！？；，、…]/
+const VOLUME_UNITS = '卷部篇集'
+
+interface HeadingInfo {
+  volume: boolean
+  title: string
+}
+
+function validHeadingTail(tail: string): boolean {
+  if (!tail) return true
+  if (Array.from(tail).length > 36) return false
+  // 正文句子常见的标点不应当出现在标题里
+  if (SENTENCE_PUNCT.test(tail)) return false
+  if (/https?:\/\/|www\./i.test(tail)) return false
+  // 标题中引用其他章节通常是正文
+  if (new RegExp(`第\\s*${CN_NUMBER}\\s*[章节回]`).test(tail)) return false
+  return true
+}
+
+/**
+ * 识别 TXT 章节标题。
+ * 严格排除正文引用：不允许句子标点，且避免把「第三百回合时…」识别为章节。
+ */
+export function matchChapterHeading(line: string): HeadingInfo | null {
+  const text = line.trim()
+  if (!text || text.length > 50) return null
+
+  const numbered = new RegExp(
+    `^第\\s*(${CN_NUMBER})\\s*([章节回节${VOLUME_UNITS}])(.*)$`
+  ).exec(text)
+  if (numbered) {
+    const unit = numbered[2]
+    const tail = numbered[3]
+    // 「第三回合」是常见词，不是章节标题
+    if (unit === '回' && tail.startsWith('合')) return null
+    if (!validHeadingTail(tail)) return null
+    return { volume: VOLUME_UNITS.includes(unit), title: text }
+  }
+
+  const special = /^(序章|序言|楔子|前言|引子|后记|尾声|番外|外传|终章|大结局|序)(.*)$/.exec(text)
+  if (special) {
+    const kind = special[1]
+    const tail = special[2]
+    // 单独的「序」只有在无后缀或后缀为分隔符时才作为标题，避免「序幕」等误判
+    if (kind === '序' && tail && !/^[\s:：\-—·、.．|｜（(【[]/.test(tail)) return null
+    if (!validHeadingTail(tail)) return null
+    return { volume: false, title: text }
+  }
+
+  if (/^(part|book)\s+[0-9ivxlcdm]+\b.*$/i.test(text)) {
+    if (SENTENCE_PUNCT.test(text)) return null
+    return { volume: true, title: text }
+  }
+  if (/^chapter\s+[0-9ivxlcdm]+\b.*$/i.test(text)) {
+    if (SENTENCE_PUNCT.test(text)) return null
+    return { volume: false, title: text }
+  }
+  if (/^(prologue|epilogue)\b.*$/i.test(text)) {
+    if (SENTENCE_PUNCT.test(text)) return null
+    return { volume: false, title: text }
+  }
+
+  return null
 }
 
 function normalizeNewlines(text: string): string {
@@ -121,50 +180,135 @@ function splitParagraphs(block: string): string[] {
     .filter((p) => p.length > 0)
 }
 
-function buildChapters(raw: string, fallbackTitle: string): ParsedChapter[] {
+/* --------------------------- 虚拟章节 --------------------------- */
+
+const VIRTUAL_TARGET = 5000
+
+function adjustSurrogate(text: string, end: number, min: number): number {
+  if (end <= min || end >= text.length) return end
+  const code = text.charCodeAt(end - 1)
+  if (code >= 0xd800 && code <= 0xdbff) return end - 1
+  return end
+}
+
+function findVirtualBoundary(text: string, start: number): number {
+  const hard = Math.min(start + VIRTUAL_TARGET, text.length)
+  const min = start + Math.floor(VIRTUAL_TARGET * 0.55)
+  // 1) 空行（自然段边界）
+  for (let i = Math.min(hard, text.length - 2); i >= min; i--) {
+    if (text[i] === '\n' && text[i + 1] === '\n') return i + 2
+  }
+  // 2) 单换行（段落边界）
+  for (let i = hard; i >= min; i--) {
+    if (text[i] === '\n') return i + 1
+  }
+  // 3) 句末标点
+  for (let i = hard - 1; i >= min; i--) {
+    if (/[。！？!?；;…]/.test(text[i])) return i + 1
+  }
+  return adjustSurrogate(text, hard, min)
+}
+
+function splitVirtualChapters(text: string): string[] {
+  const segments: string[] = []
+  let start = 0
+  let guard = 0
+  while (start < text.length && guard++ < 100000) {
+    const end = findVirtualBoundary(text, start)
+    if (end <= start) break
+    segments.push(text.slice(start, end))
+    start = end
+  }
+  return segments
+}
+
+function virtualTitle(index: number, total: number, fallbackTitle: string): string {
+  if (total <= 1) return fallbackTitle
+  return `第 ${index + 1} 节`
+}
+
+/* --------------------------- 组装书籍 --------------------------- */
+
+function buildBook(
+  raw: string,
+  fallbackTitle: string
+): { chapters: ParsedChapter[]; toc: ParsedTocEntry[] } {
   const text = normalizeNewlines(raw)
   const lines = text.split('\n')
 
-  const headingIndexes: number[] = []
+  const headings: Array<{ line: number; info: HeadingInfo }> = []
   for (let i = 0; i < lines.length; i++) {
-    if (isHeading(lines[i])) headingIndexes.push(i)
+    const info = matchChapterHeading(lines[i])
+    if (info) headings.push({ line: i, info })
+  }
+
+  if (headings.length === 0) {
+    const segments = splitVirtualChapters(text)
+    const chapters: ParsedChapter[] = []
+    const toc: ParsedTocEntry[] = []
+    let ordinal = 0
+    for (let i = 0; i < segments.length; i++) {
+      const paragraphs = splitParagraphs(segments[i])
+      if (paragraphs.length === 0) continue
+      const title = virtualTitle(ordinal, segments.length, fallbackTitle)
+      chapters.push({ title, content: paragraphs.join('\n') })
+      toc.push({ title, level: 0, chapterIndex: chapters.length - 1, charOffset: 0 })
+      ordinal++
+    }
+    return { chapters, toc }
   }
 
   const chapters: ParsedChapter[] = []
+  const toc: ParsedTocEntry[] = []
 
-  const pushChapter = (title: string, bodyLines: string[]): void => {
+  const push = (title: string, bodyLines: string[], level: number): boolean => {
     const paragraphs = splitParagraphs(bodyLines.join('\n'))
-    if (paragraphs.length === 0) return
+    if (paragraphs.length === 0) return false
     chapters.push({ title, content: paragraphs.join('\n') })
+    toc.push({ title, level, chapterIndex: chapters.length - 1, charOffset: 0 })
+    return true
   }
 
-  if (headingIndexes.length === 0) {
-    pushChapter(fallbackTitle, lines)
-  } else {
-    const first = headingIndexes[0]
-    if (first > 0) {
-      const preface = lines.slice(0, first)
-      if (preface.join('').trim().length > 0) pushChapter('前言', preface)
-    }
-    for (let h = 0; h < headingIndexes.length; h++) {
-      const start = headingIndexes[h]
-      const end = h + 1 < headingIndexes.length ? headingIndexes[h + 1] : lines.length
-      const title = lines[start].trim().replace(/[ \t\u3000]+/g, ' ')
-      pushChapter(title, lines.slice(start + 1, end))
+  const first = headings[0].line
+  if (first > 0) {
+    const preface = lines.slice(0, first)
+    if (preface.join('').trim().length > 0) push('前言', preface, 0)
+  }
+
+  let inVolume = false
+  for (let h = 0; h < headings.length; h++) {
+    const { line, info } = headings[h]
+    const end = h + 1 < headings.length ? headings[h + 1].line : lines.length
+    const body = lines.slice(line + 1, end)
+    const isVolume = info.volume
+    if (isVolume) inVolume = true
+    const level = isVolume ? 0 : inVolume ? 1 : 0
+    const pushed = push(info.title, body, level)
+    if (!pushed && isVolume) {
+      toc.push({ title: info.title, level: 0, chapterIndex: null, charOffset: 0 })
     }
   }
 
-  return chapters
+  if (chapters.length === 0) {
+    const paragraphs = splitParagraphs(text)
+    if (paragraphs.length > 0) {
+      chapters.push({ title: fallbackTitle, content: paragraphs.join('\n') })
+      toc.push({ title: fallbackTitle, level: 0, chapterIndex: 0, charOffset: 0 })
+    }
+  }
+
+  return { chapters, toc }
 }
 
 export function parseTxt(buf: Buffer, fallbackTitle: string, encoding?: string): ParsedBook {
   const { text, encoding: usedEncoding } = decodeTxt(buf, encoding)
-  const chapters = buildChapters(text, fallbackTitle)
+  const { chapters, toc } = buildBook(text, fallbackTitle)
   return {
     title: fallbackTitle,
     author: null,
     format: 'txt',
     encoding: usedEncoding,
-    chapters
+    chapters,
+    toc
   }
 }

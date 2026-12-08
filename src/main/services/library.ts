@@ -2,8 +2,17 @@ import { app } from 'electron'
 import { createHash } from 'crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'fs'
 import { basename, extname, join } from 'path'
-import type { Book, BookDetail, Conversation, ImportResponse, ImportResult, ReparseResult } from '@shared/types'
+import type {
+  Book,
+  BookDetail,
+  DeleteBookResult,
+  ImportResponse,
+  ImportResult,
+  ReparseResult,
+  TocEntry
+} from '@shared/types'
 import { MAX_IMPORT_FILE_MB } from '@shared/constants'
+import { isTocPageTitle } from '@shared/toc'
 import { parseBookFile } from '../parsers'
 import { parseTxt } from '../parsers/txt'
 import * as repo from '../database/repo'
@@ -16,14 +25,6 @@ export function booksDir(): string {
 
 function fallbackTitle(filePath: string): string {
   return basename(filePath, extname(filePath)).trim() || '未命名书籍'
-}
-
-function ensureConversation(book: Book): Conversation {
-  const existing = repo.getLatestConversationForBook(book.id)
-  if (existing) return existing
-  const settings = repo.readSettings()
-  const title = (book.title || settings.defaultConversationTitle || '新阅读会话').slice(0, 80)
-  return repo.createConversation(book.id, title)
 }
 
 export async function importOne(filePath: string): Promise<ImportResult> {
@@ -44,7 +45,7 @@ export async function importOne(filePath: string): Promise<ImportResult> {
 
   const existing = repo.getBookByHash(hash)
   if (existing) {
-    return { book: existing, conversation: ensureConversation(existing), duplicate: true }
+    return { book: existing, duplicate: true }
   }
 
   let parsed
@@ -73,10 +74,11 @@ export async function importOne(filePath: string): Promise<ImportResult> {
       originalFilename: basename(filePath),
       fileSize: stat.size
     },
-    parsed.chapters
+    parsed.chapters,
+    parsed.toc
   )
 
-  return { book, conversation: ensureConversation(book), duplicate: false }
+  return { book, duplicate: false }
 }
 
 export async function importBooks(paths: string[]): Promise<ImportResponse> {
@@ -106,6 +108,43 @@ export function getBookDetail(bookId: string): BookDetail {
   }
 }
 
+const SENTENCE_MARK = /[。！？；，、…]/
+
+function legacyTocTitleValid(format: Book['format'], title: string): boolean {
+  const value = title.trim()
+  if (!value) return false
+  if (format === 'epub') return !isTocPageTitle(value)
+  return value.length <= 60 && !SENTENCE_MARK.test(value)
+}
+
+export function getToc(bookId: string): TocEntry[] {
+  const book = repo.getBook(bookId)
+  if (!book) throw new Error('书籍不存在')
+  const stored = repo.getStoredToc(bookId)
+  if (stored.length > 0) {
+    return stored.map((entry) => ({
+      index: entry.index,
+      title: entry.title,
+      level: entry.level,
+      chapterIndex: entry.chapterIndex,
+      charOffset: entry.charOffset
+    }))
+  }
+  const chapters = repo.getChapterMetas(bookId)
+  const entries: TocEntry[] = []
+  for (const chapter of chapters) {
+    if (!legacyTocTitleValid(book.format, chapter.title)) continue
+    entries.push({
+      index: entries.length,
+      title: chapter.title,
+      level: 0,
+      chapterIndex: chapter.index,
+      charOffset: 0
+    })
+  }
+  return entries
+}
+
 export function reparseEncoding(bookId: string, encoding: string): ReparseResult {
   const book = repo.getBook(bookId)
   if (!book) throw new Error('书籍不存在')
@@ -118,32 +157,33 @@ export function reparseEncoding(bookId: string, encoding: string): ReparseResult
   if (parsed.chapters.length === 0 || totalChars === 0) {
     throw new Error('使用该编码未解析到正文，请尝试其他编码')
   }
-  const reset = repo.replaceChapters(bookId, parsed.chapters)
+  const outcome = repo.replaceChapters(bookId, parsed.chapters, parsed.toc)
   repo.updateBookEncoding(bookId, parsed.encoding)
   const refreshed = repo.getBook(bookId)
   if (!refreshed) throw new Error('书籍更新失败')
   return {
     book: refreshed,
-    resetConversations: reset,
+    affectedConversations: outcome.affectedConversations,
+    clearedMessages: outcome.clearedMessages,
     chapters: repo.getChapterMetas(bookId)
   }
 }
 
-export function deleteBook(
-  bookId: string,
-  deleteConversations: boolean
-): { deletedConversations: number } {
+export function deleteBook(bookId: string): DeleteBookResult {
   const book = repo.getBook(bookId)
   if (!book) throw new Error('书籍不存在')
-  const count = repo.countConversationsByBook(bookId)
-  if (count > 0 && !deleteConversations) {
-    throw new Error(`该书籍存在 ${count} 个关联会话，请确认后删除`)
+  const references = repo.listConversations().filter((item) => item.bookId === bookId)
+  if (references.length > 0) {
+    const lines = references.slice(0, 20).map((item) => `· ${item.title}`).join('\n')
+    throw new Error(
+      `还有 ${references.length} 个会话正在使用该文档，无法删除。\n请先删除这些会话或改用其他文档。\n\n${lines}`
+    )
   }
-  const deletedConversations = repo.deleteBook(bookId)
+  repo.deleteBook(bookId)
   try {
     if (existsSync(book.filePath)) unlinkSync(book.filePath)
   } catch {
     /* 文件可能已被外部删除，忽略 */
   }
-  return { deletedConversations }
+  return { deleted: true }
 }

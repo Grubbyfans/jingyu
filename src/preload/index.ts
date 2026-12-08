@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { CommitParams, JingyuApi, SettingsPatch } from '@shared/types'
+import type { CommitParams, JingyuApi, JumpParams, SettingsPatch } from '@shared/types'
 
 const api: JingyuApi = {
   info: () => ipcRenderer.invoke('app:info'),
@@ -26,9 +26,9 @@ const api: JingyuApi = {
     importPaths: (paths) => ipcRenderer.invoke('library:import', paths),
     reparseEncoding: (bookId, encoding) =>
       ipcRenderer.invoke('library:reparseEncoding', bookId, encoding),
-    deleteBook: (bookId, deleteConversations) =>
-      ipcRenderer.invoke('library:delete', bookId, deleteConversations),
-    chapters: (bookId) => ipcRenderer.invoke('library:chapters', bookId)
+    deleteBook: (bookId) => ipcRenderer.invoke('library:delete', bookId),
+    chapters: (bookId) => ipcRenderer.invoke('library:chapters', bookId),
+    toc: (bookId) => ipcRenderer.invoke('library:toc', bookId)
   },
   projects: {
     list: () => ipcRenderer.invoke('projects:list'),
@@ -40,7 +40,8 @@ const api: JingyuApi = {
   conversations: {
     list: () => ipcRenderer.invoke('conversations:list'),
     get: (id) => ipcRenderer.invoke('conversations:get', id),
-    create: (bookId, title) => ipcRenderer.invoke('conversations:create', bookId, title),
+    create: (bookId, title, projectId) =>
+      ipcRenderer.invoke('conversations:create', bookId, title, projectId),
     rename: (id, title) => ipcRenderer.invoke('conversations:rename', id, title),
     remove: (id) => ipcRenderer.invoke('conversations:remove', id),
     clearMessages: (id) => ipcRenderer.invoke('conversations:clearMessages', id),
@@ -61,13 +62,19 @@ const api: JingyuApi = {
       ipcRenderer.invoke('chat:addUserMessage', conversationId, content),
     acquireChunk: (conversationId) => ipcRenderer.invoke('chat:acquireChunk', conversationId),
     commit: (params: CommitParams) => ipcRenderer.invoke('chat:commit', params),
+    jumpToChapter: (params: JumpParams) => ipcRenderer.invoke('chat:jumpToChapter', params),
     regenerateRange: (messageId) => ipcRenderer.invoke('chat:regenerateRange', messageId),
     undoLast: (conversationId, messageId) =>
-      ipcRenderer.invoke('chat:undoLast', conversationId, messageId)
+      ipcRenderer.invoke('chat:undoLast', conversationId, messageId),
+    removeTurn: (conversationId, turnId) =>
+      ipcRenderer.invoke('chat:removeTurn', conversationId, turnId)
   },
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),
-    update: (patch: SettingsPatch) => ipcRenderer.invoke('settings:update', patch)
+    update: (patch: SettingsPatch) => ipcRenderer.invoke('settings:update', patch),
+    pendingHistoryMigration: () => ipcRenderer.invoke('settings:pendingHistoryMigration'),
+    completeHistoryMigration: (accept) =>
+      ipcRenderer.invoke('settings:completeHistoryMigration', accept)
   }
 }
 

@@ -11,7 +11,17 @@ export function useConversationMenu() {
   const actions = useConversationActions()
 
   function projectSubmenu(conv: Conversation): MenuItem[] {
-    const items: MenuItem[] = [{ section: COPY.sidebar.moveToProject }]
+    const items: MenuItem[] = [
+      { section: COPY.sidebar.moveToProject },
+      {
+        label: COPY.sidebar.noProject,
+        icon: 'folder',
+        checked: !conv.projectId,
+        action: () => {
+          void actions.moveToProject(conv, null)
+        }
+      }
+    ]
     for (const project of library.projects) {
       items.push({
         label: project.name,

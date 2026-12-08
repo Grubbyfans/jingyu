@@ -1,17 +1,24 @@
 import type { Chunk, CommitParams, CommitResult } from '@shared/types'
 import { sliceChunk } from '@shared/reader'
+import { isTocPageTitle } from '@shared/toc'
 import * as repo from '../database/repo'
 
 export function acquireChunk(conversationId: string): Chunk {
   const conversation = repo.getConversation(conversationId)
   const settings = repo.readSettings()
   const totalChapters = repo.getChapterCount(conversation.bookId)
+  const skipTocPages = conversation.bookFormat === 'epub'
   let chapterIndex = conversation.chapterIndex
   let offset = conversation.charOffset
 
   while (chapterIndex < totalChapters) {
     const chapter = repo.getChapter(conversation.bookId, chapterIndex)
     if (!chapter) break
+    if (skipTocPages && isTocPageTitle(chapter.title)) {
+      chapterIndex += 1
+      offset = 0
+      continue
+    }
     if (offset >= chapter.content.length) {
       chapterIndex += 1
       offset = 0
@@ -62,6 +69,7 @@ export function commitChunk(params: CommitParams): CommitResult {
 
   return repo.insertAssistantAndAdvance({
     conversationId: params.conversationId,
+    turnId: params.turnId,
     content,
     chapterTitle: params.firstInChapter ? params.chapterTitle || chapter.title : null,
     chapterIndex: params.chapterIndex,

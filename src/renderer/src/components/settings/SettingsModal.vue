@@ -12,6 +12,7 @@ import {
   APP_NAME,
   CONTENT_WIDTHS,
   DEFAULT_SETTINGS,
+  HISTORY_RETENTION_OPTIONS,
   MAX_APP_DISPLAY_NAME,
   RESPONSE_STYLES,
   SPEED_PRESETS,
@@ -262,6 +263,26 @@ async function toggleThinking(): Promise<void> {
   await settings.update({ thinkingDelay: !settings.settings.thinkingDelay })
 }
 
+async function setRetention(turns: number): Promise<void> {
+  const current = settings.settings.historyRetentionTurns
+  if (turns === current) return
+  if (turns < current) {
+    const ok = await ui.confirm({
+      title: COPY.settings.output.historyDecreaseTitle,
+      message: COPY.settings.output.historyDecreaseMessage(turns),
+      confirmText: COPY.settings.output.historyDecreaseConfirm
+    })
+    if (!ok) return
+  }
+  await settings.update({ historyRetentionTurns: turns })
+  const active = library.activeConversation
+  if (active) {
+    if (chat.isBusy) await chat.stop()
+    await actions.openConversation(active.id)
+  }
+  if (turns < current) ui.toast(COPY.settings.output.historyTrimmed, 'success')
+}
+
 function setFont(value: number): void {
   fontLocal.value = value
   void settings.update({ fontSize: value })
@@ -366,15 +387,31 @@ async function jumpChapter(bookId: string, chapterIndex: number): Promise<void> 
 
 async function deleteBook(bookId: string): Promise<void> {
   const book = library.books.find((b) => b.id === bookId)
-  const count = library.conversations.filter((c) => c.bookId === bookId).length
+  const refs = library.conversations.filter((c) => c.bookId === bookId)
+  if (refs.length > 0) {
+    const titles = refs.slice(0, 20).map((c) => `· ${c.title}`)
+    if (refs.length > 20) titles.push(`· 还有 ${refs.length - 20} 个会话…`)
+    await ui.confirm({
+      title: COPY.settings.documents.deleteBlockedTitle,
+      message: COPY.settings.documents.deleteBlockedMessage(refs.length, titles),
+      confirmText: COPY.common.confirm
+    })
+    return
+  }
   const ok = await ui.confirm({
     title: COPY.settings.documents.deleteTitle,
-    message: COPY.settings.documents.deleteMessage(book?.title ?? '', count),
+    message: COPY.settings.documents.deleteMessage(book?.title ?? ''),
     confirmText: COPY.common.delete,
     danger: true
   })
   if (!ok) return
-  await library.removeBook(bookId, true)
+  try {
+    await library.removeBook(bookId)
+  } catch (error) {
+    ui.toast((error as Error).message, 'error', 4200)
+    await library.refreshAll()
+    return
+  }
   delete details[bookId]
   expanded.value = expanded.value.filter((id) => id !== bookId)
   if (!library.activeConversationId) {
@@ -413,7 +450,11 @@ async function changeEncoding(bookId: string, encoding: string): Promise<void> {
   if (!ok) return
   try {
     const res = await window.api.library.reparseEncoding(bookId, encoding)
-    ui.toast(COPY.settings.documents.changed(res.resetConversations), 'success')
+    const message =
+      res.clearedMessages > 0
+        ? COPY.settings.documents.changedCleared(res.affectedConversations, res.clearedMessages)
+        : COPY.settings.documents.changed(res.affectedConversations)
+    ui.toast(message, 'success', 4600)
     await library.refreshAll()
     await ensureDetail(bookId, true)
     const active = library.activeConversation
@@ -702,6 +743,26 @@ function formatChars(n: number): string {
                   @blur="commitSpeed"
                   @keydown.enter="($event.target as HTMLInputElement).blur()"
                 />
+              </div>
+            </div>
+
+            <div class="group">
+              <div class="group-title">{{ COPY.settings.output.history }}</div>
+              <div class="row">
+                <div class="row-main">
+                  <div class="desc">{{ COPY.settings.output.historyDesc }}</div>
+                </div>
+                <div class="seg">
+                  <button
+                    v-for="turns in HISTORY_RETENTION_OPTIONS"
+                    :key="turns"
+                    :class="{ on: settings.settings.historyRetentionTurns === turns }"
+                    :title="COPY.settings.output.historyTurns(turns)"
+                    @click="setRetention(turns)"
+                  >
+                    {{ turns }}
+                  </button>
+                </div>
               </div>
             </div>
 

@@ -1,18 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import AppIcon from '../common/AppIcon.vue'
+import ChapterPanel from '../chat/ChapterPanel.vue'
 import { useChatStore } from '../../stores/chat'
 import { useLibraryStore } from '../../stores/library'
 import { useSettingsStore } from '../../stores/settings'
+import { useTocStore } from '../../stores/toc'
 import { useUiStore } from '../../stores/ui'
 import { useConversationActions } from '../../composables/useConversationActions'
 import { COPY } from '@shared/copy'
 import { RESPONSE_STYLES, SPEED_PRESETS } from '@shared/constants'
+import type { TocEntry } from '@shared/types'
 import type { MenuItem } from '../../stores/ui'
 
 const chat = useChatStore()
 const library = useLibraryStore()
 const settings = useSettingsStore()
+const toc = useTocStore()
 const ui = useUiStore()
 const actions = useConversationActions()
 
@@ -26,6 +30,9 @@ const outputPanel = ref<HTMLElement>()
 const outputStyle = ref({ left: '0px', top: '0px' })
 const quickChunk = ref(String(settings.settings.chunkSize))
 const quickSpeed = ref(String(settings.settings.customSpeed))
+const tocOpen = ref(false)
+const tocBtn = ref<HTMLButtonElement>()
+const tocLayer = ref<HTMLElement>()
 
 watch(
   () => settings.settings.chunkSize,
@@ -42,11 +49,16 @@ watch(
 
 const busy = computed(() => chat.status !== 'idle')
 const conv = computed(() => library.activeConversation)
+const isDraft = computed(() => library.isDraft)
 const canAct = computed(() => !!conv.value)
 const bookEnd = computed(() => chat.bookEnd && canAct.value)
+const currentProject = computed(() => library.currentProject)
 const placeholder = COPY.composer.placeholder
 
-const sendTip = computed(() => (bookEnd.value ? COPY.composer.bookEnd : COPY.composer.sendTip))
+const sendTip = computed(() => {
+  if (isDraft.value) return COPY.composer.draftSendHint
+  return bookEnd.value ? COPY.composer.bookEnd : COPY.composer.sendTip
+})
 
 function resize(): void {
   const el = textarea.value
@@ -58,6 +70,10 @@ function resize(): void {
 }
 
 function saveDraft(): void {
+  if (library.isDraft) {
+    library.setDraftText(draft.value)
+    return
+  }
   const id = library.activeConversationId
   if (id) drafts[id] = draft.value
 }
@@ -73,6 +89,10 @@ function handleInput(): void {
 
 async function submit(allowEmpty: boolean): Promise<void> {
   if (chat.status !== 'idle') return
+  if (isDraft.value) {
+    ui.toast(COPY.composer.draftSendHint)
+    return
+  }
   if (!canAct.value) {
     ui.toast(COPY.composer.noConversationTip)
     return
@@ -102,6 +122,10 @@ async function addFile(): Promise<void> {
   await actions.importViaDialog()
 }
 
+async function addFileToDraft(): Promise<void> {
+  await actions.importAndAttachDraft()
+}
+
 function openOutput(): void {
   closeOutputPanel()
   ui.openSettings('output')
@@ -113,65 +137,93 @@ function openAbout(): void {
 
 function docMenu(event: MouseEvent): void {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  if (library.books.length === 0) {
-    void addFile()
-    return
-  }
-  const items: MenuItem[] = [{ section: COPY.composer.switchDocument }]
-  for (const book of library.books) {
-    items.push({
-      label: book.title,
-      icon: book.format === 'epub' ? 'bookOpen' : 'fileText',
-      hint: book.format.toUpperCase(),
-      checked: conv.value?.bookId === book.id,
+  if (isDraft.value) {
+    if (library.books.length === 0) {
+      void addFileToDraft()
+      return
+    }
+    const pick: MenuItem[] = [{ section: COPY.composer.chooseBook }]
+    for (const book of library.books) {
+      pick.push({
+        label: book.title,
+        icon: book.format === 'epub' ? 'bookOpen' : 'fileText',
+        hint: book.format.toUpperCase(),
+        action: () => {
+          void actions.selectBookForDraft(book.id)
+        }
+      })
+    }
+    pick.push({ divider: true })
+    pick.push({
+      label: COPY.composer.addBook,
+      icon: 'filePlus',
       action: () => {
-        void actions.openLatestForBook(book.id)
+        void addFileToDraft()
       }
     })
+    pick.push({
+      label: COPY.composer.manageDocuments,
+      icon: 'book',
+      action: () => ui.openSettings('documents')
+    })
+    ui.openMenu(rect.left, rect.bottom + 6, pick)
+    return
   }
-  items.push({ divider: true })
-  items.push({
-    label: COPY.composer.attach,
-    icon: 'filePlus',
-    action: () => {
-      void addFile()
-    }
-  })
-  items.push({
-    label: COPY.composer.manageDocuments,
-    icon: 'book',
-    action: () => ui.openSettings('documents')
-  })
-  ui.openMenu(rect.left, rect.bottom + 6, items)
-}
-
-function projectMenu(event: MouseEvent): void {
   const current = conv.value
-  if (!current || !library.activeProject) return
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   ui.openMenu(rect.left, rect.bottom + 6, [
-    { section: library.activeProject.name },
-    {
-      label: COPY.nav.newConversation,
-      icon: 'pencil',
-      action: () => {
-        void actions.newConversation(current.bookId)
-      }
-    },
-    {
-      label: COPY.sidebar.removeFromProject,
-      icon: 'folder',
-      action: () => {
-        void actions.moveToProject(current, null)
-      }
-    },
-    { divider: true },
+    { section: current?.bookTitle ?? COPY.composer.document },
     {
       label: COPY.composer.manageDocuments,
       icon: 'book',
       action: () => ui.openSettings('documents')
     }
   ])
+}
+
+async function setProject(projectId: string | null): Promise<void> {
+  if (library.isDraft) {
+    library.setDraftProject(projectId)
+    library.setContextProject(projectId)
+    return
+  }
+  const current = conv.value
+  if (current) await actions.moveToProject(current, projectId)
+}
+
+function projectMenu(event: MouseEvent): void {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const currentId = currentProject.value?.id ?? null
+  const items: MenuItem[] = [{ section: COPY.composer.project }]
+  items.push({
+    label: COPY.composer.noProject,
+    icon: 'folder',
+    checked: currentId === null,
+    action: () => {
+      void setProject(null)
+    }
+  })
+  for (const project of library.projects) {
+    items.push({
+      label: project.name,
+      icon: 'project',
+      checked: currentId === project.id,
+      action: () => {
+        void setProject(project.id)
+      }
+    })
+  }
+  items.push({ divider: true })
+  items.push({
+    label: COPY.sidebar.newProject,
+    icon: 'folderPlus',
+    action: () => {
+      void (async () => {
+        const project = await actions.createProject()
+        if (project) await setProject(project.id)
+      })()
+    }
+  })
+  ui.openMenu(rect.left, rect.bottom + 6, items)
 }
 
 function positionOutput(): void {
@@ -222,6 +274,7 @@ async function toggleOutput(): Promise<void> {
     closeOutputPanel()
     return
   }
+  closeToc()
   outputOpen.value = true
   bindOutputListeners()
   await nextTick()
@@ -234,6 +287,64 @@ function closeOutputPanel(refocus = false): void {
   outputOpen.value = false
   unbindOutputListeners()
   if (refocus) textarea.value?.focus()
+}
+
+async function toggleToc(): Promise<void> {
+  if (tocOpen.value) {
+    closeToc()
+    return
+  }
+  const current = conv.value
+  if (!current) return
+  closeOutputPanel()
+  tocOpen.value = true
+  bindTocListeners()
+  await toc.load(current.bookId)
+}
+
+function closeToc(refocus = false): void {
+  if (!tocOpen.value) return
+  tocOpen.value = false
+  unbindTocListeners()
+  if (refocus) textarea.value?.focus()
+}
+
+function onTocPointerDown(event: PointerEvent): void {
+  const target = event.target as Node
+  if (tocLayer.value?.contains(target) || tocBtn.value?.contains(target)) return
+  closeToc()
+}
+
+function onTocKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape') return
+  event.preventDefault()
+  event.stopPropagation()
+  closeToc(true)
+}
+
+function bindTocListeners(): void {
+  document.addEventListener('pointerdown', onTocPointerDown, true)
+  document.addEventListener('keydown', onTocKeydown, true)
+}
+
+function unbindTocListeners(): void {
+  document.removeEventListener('pointerdown', onTocPointerDown, true)
+  document.removeEventListener('keydown', onTocKeydown, true)
+}
+
+function retryToc(): void {
+  const current = conv.value
+  if (current) void toc.load(current.bookId, true)
+}
+
+function jumpFromToc(entry: TocEntry): void {
+  if (entry.chapterIndex == null) return
+  closeToc(true)
+  void chat.jumpToChapter({
+    chapterIndex: entry.chapterIndex,
+    charOffset: entry.charOffset,
+    title: entry.title
+  })
 }
 
 function setQuickLength(size: number): void {
@@ -280,7 +391,7 @@ function moreMenu(event: MouseEvent): void {
       icon: 'pencil',
       disabled: !current,
       action: () => {
-        if (current) void actions.newConversation(current.bookId)
+        if (current) void actions.newConversation(current.bookId, undefined, current.projectId)
       }
     },
     {
@@ -365,12 +476,29 @@ function onButton(): void {
 watch(
   () => library.activeConversationId,
   (id, prev) => {
+    closeToc()
     closeOutputPanel()
     if (prev) drafts[prev] = draft.value
-    draft.value = id ? (drafts[id] ?? '') : ''
+    const pending = library.takePendingText()
+    draft.value = pending ?? (id ? (drafts[id] ?? '') : (library.draft?.text ?? ''))
     nextTick(() => {
       resize()
-      if (id) focus()
+      if (id || library.draft) focus()
+    })
+  }
+)
+
+watch(
+  () => library.draft?.id,
+  () => {
+    const current = library.draft
+    if (!current) return
+    closeToc()
+    closeOutputPanel()
+    draft.value = current.text
+    nextTick(() => {
+      resize()
+      focus()
     })
   }
 )
@@ -381,12 +509,14 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   unbindOutputListeners()
+  unbindTocListeners()
 })
 </script>
 
 <template>
   <div class="composer-wrap">
-    <div class="composer" :class="{ busy, 'at-end': bookEnd }">
+    <div class="composer-shell">
+      <div class="composer" :class="{ busy, 'at-end': bookEnd }">
       <div class="context-row">
         <button class="ctx-place" v-tip="COPY.composer.thisComputerTip" @click="openAbout">
           <AppIcon name="monitor" :size="14" />
@@ -395,15 +525,16 @@ onBeforeUnmount(() => {
         <span class="ctx-sep" />
         <button class="ctx-doc" @click="docMenu">
           <AppIcon :name="conv ? 'bookOpen' : 'filePlus'" :size="14" />
-          <span class="ctx-doc-name">{{ conv ? conv.bookTitle : COPY.composer.chooseDocument }}</span>
+          <span class="ctx-doc-name">{{ conv ? conv.bookTitle : COPY.composer.chooseBook }}</span>
           <AppIcon name="chevronDown" :size="12" class="ctx-chev" />
         </button>
-        <button v-if="library.activeProject" class="ctx-doc project" @click="projectMenu">
+        <button class="ctx-doc project" @click="projectMenu">
           <AppIcon name="folder" :size="14" />
-          <span class="ctx-doc-name">{{ library.activeProject.name }}</span>
+          <span class="ctx-doc-name">{{ currentProject?.name ?? COPY.composer.noProject }}</span>
           <AppIcon name="chevronDown" :size="12" class="ctx-chev" />
         </button>
-        <span v-if="bookEnd" class="ctx-end">{{ COPY.composer.bookEnd }}</span>
+        <span v-if="isDraft" class="ctx-end">{{ COPY.composer.draftHint }}</span>
+        <span v-else-if="bookEnd" class="ctx-end">{{ COPY.composer.bookEnd }}</span>
         <button
           class="icon-btn ctx-more"
           :aria-label="COPY.composer.more"
@@ -437,6 +568,18 @@ onBeforeUnmount(() => {
           <AppIcon name="plus" :size="17" />
         </button>
         <button
+          ref="tocBtn"
+          class="round-btn"
+          :class="{ on: tocOpen }"
+          :disabled="!canAct"
+          :aria-label="COPY.toc.button"
+          :aria-expanded="tocOpen"
+          v-tip="COPY.toc.button"
+          @click="toggleToc"
+        >
+          <AppIcon name="listTree" :size="16" />
+        </button>
+        <button
           ref="outputBtn"
           class="output-ctrl"
           :class="{ on: outputOpen }"
@@ -465,6 +608,22 @@ onBeforeUnmount(() => {
           <AppIcon v-if="busy" name="stop" :size="15" />
           <AppIcon v-else name="arrowUp" :size="17" />
         </button>
+      </div>
+      </div>
+
+      <div v-if="tocOpen" ref="tocLayer" class="toc-layer">
+        <ChapterPanel
+          :entries="toc.entries"
+          :loading="toc.loading"
+          :error="toc.error"
+          :active-chapter-index="conv?.chapterIndex ?? 0"
+          :active-char-offset="conv?.charOffset ?? 0"
+          :total-chapters="conv?.totalChapters ?? 0"
+          :jumping="chat.jumping"
+          @close="closeToc(true)"
+          @retry="retryToc"
+          @jump="jumpFromToc"
+        />
       </div>
     </div>
   </div>
@@ -560,6 +719,18 @@ onBeforeUnmount(() => {
   flex: none;
   padding: 6px var(--content-padding-x) 18px;
   background: var(--bg-main);
+}
+.composer-shell {
+  position: relative;
+  max-width: var(--composer-max);
+  margin: 0 auto;
+}
+.toc-layer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: var(--z-menu);
 }
 .composer {
   max-width: var(--composer-max);
@@ -679,6 +850,18 @@ onBeforeUnmount(() => {
 .round-btn:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+.round-btn.on {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+.round-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.round-btn:disabled:hover {
+  background: transparent;
+  color: var(--text-secondary);
 }
 .output-ctrl {
   display: inline-flex;

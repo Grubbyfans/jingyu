@@ -18,7 +18,9 @@ const menu = useConversationMenu()
 
 const collapsed = computed(() => settings.settings.sidebarCollapsed)
 const conv = computed(() => library.activeConversation)
-const title = computed(() => conv.value?.title ?? COPY.nav.newConversation)
+const title = computed(() =>
+  library.isDraft ? COPY.chat.draftTitle : (conv.value?.title ?? COPY.nav.newConversation)
+)
 const progressText = computed(() => {
   const current = conv.value
   if (!current) return ''

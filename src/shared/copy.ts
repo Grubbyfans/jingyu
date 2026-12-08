@@ -20,11 +20,11 @@ export const COPY = {
     collapseSidebar: '收起侧栏',
     expandSidebar: '展开侧栏',
     more: '更多',
-    newConversation: '新会话'
+    newConversation: '新聊天'
   },
   sidebar: {
     brand: APP_NAME,
-    newChat: '新会话',
+    newChat: '新聊天',
     searchPlaceholder: '搜索会话',
     pinned: '置顶',
     projects: '项目',
@@ -38,7 +38,12 @@ export const COPY = {
     projectEmpty: '暂无会话',
     moveToProject: '移动到项目',
     removeFromProject: '移出项目',
-    noProject: '不归入项目',
+    noProject: '无项目',
+    dropToProject: '移入到此处',
+    dropToUngrouped: '移出项目',
+    dropInvalid: '不能移入该项目',
+    movedToProject: (name: string) => `已移入「${name}」`,
+    movedOutProject: '已移出项目',
     pin: '置顶会话',
     unpin: '取消置顶',
     archive: '归档会话',
@@ -64,6 +69,13 @@ export const COPY = {
     document: '当前文档',
     more: '更多操作',
     attach: '添加文件',
+    chooseBook: '选择文档',
+    addBook: '添加文档',
+    noProject: '无项目',
+    project: '项目',
+    draftHint: '草稿 · 选择文档后即可开始',
+    draftSendHint: '请先为这次聊天选择文档',
+    draftNoToc: '选择文档后可使用目录',
     outputSettings: '输出设置',
     outputControl: '输出控制',
     customLength: '自定义字数',
@@ -86,13 +98,35 @@ export const COPY = {
     speedMenuTitle: '响应速度',
     speedMenuHint: '逐字输出的节奏',
     moreMenu: {
-      newConversation: '新建会话',
+      newConversation: '新建对话',
       clearHistory: '清空聊天记录',
       reset: '重置会话',
       outputSettings: '打开输出设置',
       shortcuts: '快捷键',
       addFile: '添加文件'
     }
+  },
+  toc: {
+    button: '目录',
+    title: '目录',
+    close: '关闭目录',
+    chapterCount: (n: number) => `共 ${n} 章`,
+    matchCount: (n: number) => `匹配 ${n} 项`,
+    searchPlaceholder: '搜索章节、编号或关键词',
+    loading: '目录加载中…',
+    loadFailed: '目录加载失败',
+    retry: '重试',
+    empty: '未找到匹配的章节',
+    noToc: '本书暂无目录',
+    prevPage: '上一页',
+    nextPage: '下一页',
+    pageInfo: (page: number, total: number) => `第 ${page} / ${total} 页`,
+    pageInput: '页码',
+    gotoPage: '跳转页码',
+    locate: '定位当前章节',
+    current: '当前',
+    jumpMessage: (title: string) => `跳转至 ${title}`,
+    jumpFailed: '跳转失败，已保留原阅读位置'
   },
   chat: {
     emptyTitle: APP_NAME,
@@ -110,9 +144,10 @@ export const COPY = {
     copied: '已复制',
     regenerate: '重新输出',
     undo: '撤回',
-    undoConfirmTitle: '撤回最近一条回复',
-    undoConfirmMessage: '将删除这条回复，并把阅读位置恢复到该回复开始处。此操作不可恢复。',
+    undoConfirmTitle: '撤回最近一轮对话',
+    undoConfirmMessage: '将删除最近一轮的提问与回复，并把阅读位置恢复到该轮开始处。此操作不可恢复。',
     undoDone: '已撤回，阅读位置已恢复',
+    undoUnavailable: '这一轮已被整理，无法撤回',
     stopped: '已停止',
     copyFailed: '复制失败',
     regenerateFailed: '重新输出失败',
@@ -123,7 +158,13 @@ export const COPY = {
     emptyDoc: '当前文档还没有内容',
     noDoc: '尚未选择文档',
     startTitle: '开始处理这份文档',
-    startSub: '输入消息，或使用快捷指令继续处理。'
+    startSub: '输入消息，或使用快捷指令继续处理。',
+    draftTitle: '新聊天',
+    draftSub: '这是一段尚未保存的草稿。选择要阅读的文档后即可开始。',
+    draftPickBook: '选择文档',
+    draftImportBook: '添加文档',
+    draftProjectHint: '这次聊天会归入所选项目，可随时调整。',
+    trimmed: '较早已整理的消息不再保留'
   },
   settings: {
     title: '设置',
@@ -184,6 +225,14 @@ export const COPY = {
       delayDesc: '发送后短暂显示处理中状态',
       quick: '默认快捷指令',
       quickDesc: 'Ctrl / ⌘ + Enter 直接继续时发送的内容',
+      history: '历史记录保留',
+      historyDesc: '每个会话只保留最近若干轮完整对话，更早的消息会自动整理，阅读位置不受影响。',
+      historyTurns: (n: number) => `${n} 轮对话`,
+      historyDecreaseTitle: '减少历史保留轮数',
+      historyDecreaseMessage: (n: number) =>
+        `将只保留每个会话最近 ${n} 轮完整对话，超出的较早消息会被整理，阅读位置保持不变。确定继续？`,
+      historyDecreaseConfirm: '减少并整理',
+      historyTrimmed: '历史记录已按新设置整理',
       localOnly: '输出完全在本地生成，不调用任何在线模型。'
     },
     documents: {
@@ -197,18 +246,23 @@ export const COPY = {
       encoding: '编码',
       conversations: '关联会话',
       noConversations: '暂无关联会话',
-      chaptersHint: '跳转章节会清空该文档会话的聊天记录，并从所选章节开头继续。',
+      chaptersHint: '跳转章节会保留聊天记录，并从所选章节开头继续阅读。',
       unknownAuthor: '未知作者',
       delete: '删除文档',
       encodingTitle: '重新解析编码',
       encodingMessage: (label: string, title: string) =>
-        `将使用 ${label} 重新解析《${title}》。这会重置关联会话的阅读位置并清空聊天记录，确定继续？`,
+        `将使用 ${label} 重新解析《${title}》。如果章节结构发生变化，关联会话会重新映射阅读位置，无法可靠映射时会中止操作，已有数据不会被清空。确定继续？`,
       encodingConfirm: '重新解析',
+      encodingFailed: '章节结构变化过大，已中止重新解析，原有数据保持不变',
       deleteTitle: '删除文档',
-      deleteMessage: (title: string, count: number) =>
-        `确定删除《${title}》吗？${count > 0 ? `将同时删除 ${count} 个关联会话，` : ''}此操作不可恢复。`,
+      deleteMessage: (title: string) => `确定删除《${title}》吗？此操作不可恢复。`,
+      deleteBlockedTitle: '无法删除文档',
+      deleteBlockedMessage: (count: number, titles: string[]) =>
+        `还有 ${count} 个会话正在使用该文档，请先删除或改用其他文档后再试。${titles.length ? `\n\n${titles.join('\n')}` : ''}`,
       deleted: '文档已删除',
-      changed: (n: number) => `已重新解析，重置 ${n} 个会话`,
+      changed: (n: number) => `已重新解析，映射 ${n} 个会话的阅读位置`,
+      changedCleared: (mapped: number, cleared: number) =>
+        `已重新解析，映射 ${mapped} 个会话的阅读位置，另有 ${cleared} 个会话的聊天记录因结构变化被清空`,
       noConversation: '该文档还没有会话'
     },
     shortcuts: {
@@ -243,7 +297,7 @@ export const COPY = {
     unknown: '未知',
     copy: '复制',
     importResult: (fresh: number) => `已添加 ${fresh} 个文档`,
-    duplicate: (n: number) => `${n} 个文档已存在，已为你打开`,
+    duplicate: (n: number) => `${n} 个文档已存在，已复用已有文档`,
     importFail: '导入失败',
     dragTitle: '松开以添加文档',
     dragSub: '支持 EPUB 与 TXT',
@@ -263,13 +317,21 @@ export const COPY = {
     resetMessage: '将从文档开头重新阅读，并清空当前会话的全部聊天记录，确定继续？',
     resetDone: '已重置会话',
     jumpTitle: '跳转章节',
-    jumpMessage: '跳转章节会清空当前会话的聊天记录，并从所选章节开头继续阅读，确定继续？',
+    jumpMessage: '将从所选章节开头继续阅读，聊天记录会保留，确定继续？',
     deleted: '会话已删除',
     deleteProjectTitle: '删除项目',
     deleteProjectMessage: (name: string) =>
       `确定删除项目「${name}」吗？项目内的会话会移到「最近」，不会被删除。`,
     projectDeleted: '项目已删除',
-    moveProjectOut: '已移出项目'
+    moveProjectOut: '已移出项目',
+    historyMigrationTitle: '整理历史记录',
+    historyMigrationMessage:
+      '新版本会为每个会话只保留最近 10 轮完整对话，更早的消息将被自动整理。阅读位置不会改变，操作前会自动备份数据库。是否立即整理现有历史记录？',
+    historyMigrationAccept: '立即整理',
+    historyMigrationLater: '稍后',
+    historyMigrationDone: (backup: string | null) =>
+      backup ? `历史记录已整理，数据库备份：${backup}` : '历史记录已整理',
+    historyMigrationSkipped: '已跳过整理，历史记录保持不变'
   }
 } as const
 

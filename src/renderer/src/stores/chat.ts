@@ -19,6 +19,7 @@ type StreamMode = 'append' | 'regenerate'
 interface StreamContext {
   token: number
   conversationId: string
+  turnId: string
   chunk: Chunk
   codePoints: string[]
   shown: string
@@ -28,14 +29,15 @@ interface StreamContext {
   acc: number
   mode: StreamMode
   messageId?: string
+  title?: string | null
 }
 
-const HISTORY_PAGE = 30
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 let runToken = 0
 let rafHandle: number | null = null
 let streamCtx: StreamContext | null = null
+let activeTurn: { conversationId: string; turnId: string } | null = null
 
 function cancelAnimation(): void {
   if (rafHandle !== null) {
@@ -59,6 +61,7 @@ export const useChatStore = defineStore('chat', () => {
   const live = ref<LiveMessage | null>(null)
   const regeneratingId = ref<string | null>(null)
   const error = ref<string | null>(null)
+  const jumping = ref(false)
 
   const isBusy = computed(() => status.value !== 'idle')
   const latestMessage = computed<ChatMessage | null>(
@@ -68,6 +71,7 @@ export const useChatStore = defineStore('chat', () => {
   function resetState(): void {
     cancelAnimation()
     streamCtx = null
+    activeTurn = null
     messages.value = []
     hasMore.value = false
     loadingHistory.value = false
@@ -76,11 +80,13 @@ export const useChatStore = defineStore('chat', () => {
     live.value = null
     regeneratingId.value = null
     error.value = null
+    jumping.value = false
   }
 
   async function load(conversation: Conversation): Promise<void> {
     cancelAnimation()
     streamCtx = null
+    activeTurn = null
     conversationId.value = conversation.id
     messages.value = []
     hasMore.value = false
@@ -90,29 +96,29 @@ export const useChatStore = defineStore('chat', () => {
     regeneratingId.value = null
     bookEnd.value = conversation.progress >= 0.9999
     error.value = null
+    jumping.value = false
 
-    const page = await window.api.chat.history(conversation.id, null, HISTORY_PAGE)
+    const page = await window.api.chat.history(conversation.id, null, 200)
     messages.value = page.messages
-    hasMore.value = page.hasMore
+    hasMore.value = false
     loaded.value = true
     void window.api.conversations.touch(conversation.id)
   }
 
-  async function loadOlder(): Promise<boolean> {
-    if (!hasMore.value || loadingHistory.value || !conversationId.value) return false
-    loadingHistory.value = true
+  async function discardTurn(convId: string, turnId: string): Promise<void> {
     try {
-      const first = messages.value[0]
-      const page = await window.api.chat.history(
-        conversationId.value,
-        first ? first.seq : null,
-        HISTORY_PAGE
-      )
-      messages.value = [...page.messages, ...messages.value]
-      hasMore.value = page.hasMore
-      return page.messages.length > 0
-    } finally {
-      loadingHistory.value = false
+      const result = await window.api.chat.removeTurn(convId, turnId)
+      if (result.removedMessageIds.length > 0) {
+        const removed = new Set(result.removedMessageIds)
+        messages.value = messages.value.filter((item) => !removed.has(item.id))
+      }
+      if (conversationId.value === convId) {
+        const conversation = await window.api.conversations.get(convId)
+        library.applyConversation(conversation)
+        bookEnd.value = conversation.progress >= 0.9999
+      }
+    } catch {
+      /* 草稿轮次清理失败时保留原状，避免误删消息 */
     }
   }
 
@@ -123,8 +129,9 @@ export const useChatStore = defineStore('chat', () => {
 
   function startStream(context: StreamContext): void {
     streamCtx = context
+    const defaultTitle = context.chunk.firstInChapter ? context.chunk.chapterTitle : null
     live.value = {
-      chapterTitle: context.chunk.firstInChapter ? context.chunk.chapterTitle : null,
+      chapterTitle: context.title !== undefined ? context.title : defaultTitle,
       text: '',
       streaming: true
     }
@@ -186,6 +193,8 @@ export const useChatStore = defineStore('chat', () => {
 
     if (!content) {
       live.value = null
+      if (activeTurn?.turnId === context.turnId) activeTurn = null
+      await discardTurn(convId, context.turnId)
       status.value = 'idle'
       return
     }
@@ -193,6 +202,7 @@ export const useChatStore = defineStore('chat', () => {
     try {
       const result = await window.api.chat.commit({
         conversationId: convId,
+        turnId: context.turnId,
         chapterIndex: chunk.chapterIndex,
         startOffset: chunk.startOffset,
         content,
@@ -200,7 +210,12 @@ export const useChatStore = defineStore('chat', () => {
         firstInChapter: chunk.firstInChapter,
         status: finalStatus
       })
+      if (activeTurn?.turnId === context.turnId) activeTurn = null
       if (conversationId.value === convId) {
+        if (result.removedMessageIds.length > 0) {
+          const removed = new Set(result.removedMessageIds)
+          messages.value = messages.value.filter((item) => !removed.has(item.id))
+        }
         messages.value.push(result.message)
         live.value = null
         bookEnd.value = chunk.bookEnd
@@ -211,6 +226,8 @@ export const useChatStore = defineStore('chat', () => {
       }
     } catch (err) {
       live.value = null
+      if (activeTurn?.turnId === context.turnId) activeTurn = null
+      await discardTurn(convId, context.turnId)
       ui.toast((err as Error).message || '保存阅读进度失败', 'error')
     } finally {
       status.value = 'idle'
@@ -237,23 +254,37 @@ export const useChatStore = defineStore('chat', () => {
     const token = ++runToken
     error.value = null
     regeneratingId.value = null
+    let turnId: string | null = null
 
     try {
       const userMessage = await window.api.chat.addUserMessage(convId, content)
-      if (token !== runToken || conversationId.value !== convId) return
+      turnId = userMessage.turnId
+      if (token !== runToken || conversationId.value !== convId || !turnId) {
+        if (turnId) await discardTurn(convId, turnId)
+        return
+      }
+      activeTurn = { conversationId: convId, turnId }
       messages.value.push(userMessage)
       status.value = 'thinking'
 
       const delay = settings.settings.thinkingDelay ? 360 + Math.random() * 380 : 40
       await sleep(delay)
-      if (token !== runToken || conversationId.value !== convId) return
+      if (token !== runToken || conversationId.value !== convId) {
+        await discardTurn(convId, turnId)
+        return
+      }
 
       const chunk = await window.api.chat.acquireChunk(convId)
-      if (token !== runToken || conversationId.value !== convId) return
+      if (token !== runToken || conversationId.value !== convId) {
+        await discardTurn(convId, turnId)
+        return
+      }
 
       if (chunk.bookEnd && !chunk.text) {
         status.value = 'idle'
         bookEnd.value = true
+        activeTurn = null
+        await discardTurn(convId, turnId)
         ui.toast(COPY.chat.bookEnd, 'success')
         return
       }
@@ -261,6 +292,7 @@ export const useChatStore = defineStore('chat', () => {
       startStream({
         token,
         conversationId: convId,
+        turnId,
         chunk,
         codePoints: Array.from(chunk.text),
         shown: '',
@@ -274,7 +306,108 @@ export const useChatStore = defineStore('chat', () => {
       status.value = 'idle'
       live.value = null
       error.value = (err as Error).message
+      if (activeTurn?.turnId === turnId) activeTurn = null
+      if (turnId) await discardTurn(convId, turnId)
       ui.toast((err as Error).message || '获取正文失败', 'error')
+    }
+  }
+
+  async function haltCurrent(): Promise<void> {
+    runToken++
+    if (streamCtx) {
+      cancelAnimation()
+      await finalize('stopped')
+      return
+    }
+    cancelAnimation()
+    status.value = 'idle'
+    live.value = null
+    regeneratingId.value = null
+    const turn = activeTurn
+    activeTurn = null
+    if (turn) await discardTurn(turn.conversationId, turn.turnId)
+  }
+
+  async function jumpToChapter(target: {
+    chapterIndex: number
+    charOffset: number
+    title: string
+  }): Promise<boolean> {
+    const convId = conversationId.value
+    if (!convId || jumping.value) return false
+    jumping.value = true
+    let turnId: string | null = null
+    try {
+      await haltCurrent()
+      if (conversationId.value !== convId) return false
+      status.value = 'thinking'
+
+      const result = await window.api.chat.jumpToChapter({
+        conversationId: convId,
+        chapterIndex: target.chapterIndex,
+        charOffset: target.charOffset,
+        message: COPY.toc.jumpMessage(target.title)
+      })
+      if (conversationId.value !== convId) return false
+      turnId = result.message.turnId
+      if (!turnId) {
+        status.value = 'idle'
+        return false
+      }
+      activeTurn = { conversationId: convId, turnId }
+      messages.value.push(result.message)
+      library.applyConversation(result.conversation)
+      bookEnd.value = false
+
+      const token = ++runToken
+      const chunk = await window.api.chat.acquireChunk(convId)
+      if (token !== runToken || conversationId.value !== convId) {
+        await discardTurn(convId, turnId)
+        return false
+      }
+      if (chunk.bookEnd && !chunk.text) {
+        status.value = 'idle'
+        bookEnd.value = true
+        activeTurn = null
+        await discardTurn(convId, turnId)
+        ui.toast(COPY.chat.bookEnd, 'success')
+        return true
+      }
+
+      let title: string | null = null
+      if (chunk.firstInChapter) {
+        const head = chunk.text.trimStart()
+        const repeats = !!chunk.chapterTitle && head.startsWith(chunk.chapterTitle)
+        const repeatsTarget = head.startsWith(target.title)
+        title = repeats || repeatsTarget ? null : chunk.chapterTitle
+      }
+
+      startStream({
+        token,
+        conversationId: convId,
+        turnId,
+        chunk,
+        codePoints: Array.from(chunk.text),
+        shown: '',
+        shownCount: 0,
+        cps: settings.resolveCps(),
+        last: 0,
+        acc: 0,
+        mode: 'append',
+        title
+      })
+      return true
+    } catch (err) {
+      status.value = 'idle'
+      live.value = null
+      if (turnId) {
+        if (activeTurn?.turnId === turnId) activeTurn = null
+        await discardTurn(convId, turnId)
+      }
+      ui.toast((err as Error).message || COPY.toc.jumpFailed, 'error')
+      return false
+    } finally {
+      jumping.value = false
     }
   }
 
@@ -291,6 +424,7 @@ export const useChatStore = defineStore('chat', () => {
       startStream({
         token,
         conversationId: convId,
+        turnId: '',
         chunk: {
           chapterIndex: range.chapterIndex,
           startOffset: range.startOffset,
@@ -323,7 +457,8 @@ export const useChatStore = defineStore('chat', () => {
     if (latestMessage.value?.id !== message.id || message.role !== 'assistant') return false
     try {
       const result = await window.api.chat.undoLast(conversationId.value, message.id)
-      messages.value = messages.value.filter((item) => item.id !== message.id)
+      const removed = new Set(result.removedMessageIds)
+      messages.value = messages.value.filter((item) => !removed.has(item.id))
       library.applyConversation(result.conversation)
       bookEnd.value = result.conversation.progress >= 0.9999
       return true
@@ -334,11 +469,15 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function stop(): Promise<void> {
+    if (jumping.value) return
     if (status.value === 'thinking') {
       runToken++
       status.value = 'idle'
       regeneratingId.value = null
       live.value = null
+      const turn = activeTurn
+      activeTurn = null
+      if (turn) await discardTurn(turn.conversationId, turn.turnId)
       return
     }
     if (status.value === 'streaming') {
@@ -358,12 +497,13 @@ export const useChatStore = defineStore('chat', () => {
     live,
     regeneratingId,
     error,
+    jumping,
     isBusy,
     latestMessage,
     load,
-    loadOlder,
     clearLocal,
     send,
+    jumpToChapter,
     regenerate,
     undoLast,
     stop,

@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync } from 'fs'
 import { dirname } from 'path'
+import { randomUUID } from 'crypto'
 import Database from 'better-sqlite3'
 
 const SCHEMA = `
@@ -22,6 +23,16 @@ CREATE TABLE IF NOT EXISTS chapters (
   title TEXT NOT NULL,
   content TEXT NOT NULL,
   length INTEGER NOT NULL,
+  PRIMARY KEY (book_id, idx)
+);
+
+CREATE TABLE IF NOT EXISTS toc_entries (
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  idx INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  level INTEGER NOT NULL DEFAULT 0,
+  chapter_index INTEGER,
+  char_offset INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (book_id, idx)
 );
 
@@ -57,6 +68,9 @@ CREATE TABLE IF NOT EXISTS messages (
   start_offset INTEGER,
   end_offset INTEGER,
   status TEXT NOT NULL,
+  turn_id TEXT,
+  turn_start_chapter INTEGER,
+  turn_start_offset INTEGER,
   created_at INTEGER NOT NULL
 );
 
@@ -66,6 +80,11 @@ CREATE INDEX IF NOT EXISTS idx_conversations_project ON conversations(project_id
 CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at);
 
 CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
@@ -94,9 +113,100 @@ function migrate(instance: Database.Database): void {
   ensureColumn(instance, 'conversations', 'archived', 'archived INTEGER NOT NULL DEFAULT 0')
   ensureColumn(instance, 'conversations', 'sort_order', 'sort_order INTEGER NOT NULL DEFAULT 0')
   instance.exec('CREATE INDEX IF NOT EXISTS idx_conversations_project ON conversations(project_id)')
+  instance.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+
+  ensureColumn(instance, 'messages', 'turn_id', 'turn_id TEXT')
+  ensureColumn(instance, 'messages', 'turn_start_chapter', 'turn_start_chapter INTEGER')
+  ensureColumn(instance, 'messages', 'turn_start_offset', 'turn_start_offset INTEGER')
+  instance.exec('CREATE INDEX IF NOT EXISTS idx_messages_turn ON messages(conversation_id, turn_id)')
+
+  migrateTurns(instance)
+}
+
+interface TurnRow {
+  id: string
+  conversation_id: string
+  role: string
+  chapter_index: number | null
+  start_offset: number | null
+  end_offset: number | null
+  turn_id: string | null
+  turn_start_chapter: number | null
+  turn_start_offset: number | null
+}
+
+/* 为旧消息补齐轮次：每条用户消息与其后第一条回复组成一轮；
+ * 连续的助手消息各自开启新的一轮，绝不随意合并。 */
+function migrateTurns(instance: Database.Database): void {
+  const exists = instance
+    .prepare("SELECT COUNT(*) AS n FROM meta WHERE key = 'history_migration'")
+    .get() as { n: number }
+  const messages = instance
+    .prepare(
+      `SELECT id, conversation_id, role, chapter_index, start_offset, end_offset,
+              turn_id, turn_start_chapter, turn_start_offset
+       FROM messages ORDER BY conversation_id ASC, rowid ASC`
+    )
+    .all() as TurnRow[]
+  const update = instance.prepare(
+    'UPDATE messages SET turn_id = ?, turn_start_chapter = ?, turn_start_offset = ? WHERE id = ?'
+  )
+  let lastConv = ''
+  let currentTurn: string | null = null
+  let anchorChapter = 0
+  let anchorOffset = 0
+  let posChapter = 0
+  let posOffset = 0
+  const tx = instance.transaction(() => {
+    for (const row of messages) {
+      if (row.conversation_id !== lastConv) {
+        lastConv = row.conversation_id
+        currentTurn = null
+        anchorChapter = 0
+        anchorOffset = 0
+        posChapter = 0
+        posOffset = 0
+      }
+      if (row.role === 'user') {
+        if (row.turn_id) {
+          currentTurn = row.turn_id
+          anchorChapter = row.turn_start_chapter ?? row.chapter_index ?? posChapter
+          anchorOffset = row.turn_start_offset ?? row.start_offset ?? posOffset
+        } else {
+          currentTurn = randomUUID()
+          anchorChapter = row.chapter_index ?? posChapter
+          anchorOffset = row.start_offset ?? posOffset
+          update.run(currentTurn, anchorChapter, anchorOffset, row.id)
+        }
+      } else {
+        if (!row.turn_id) {
+          if (!currentTurn) {
+            currentTurn = randomUUID()
+            anchorChapter = row.chapter_index ?? posChapter
+            anchorOffset = row.start_offset ?? posOffset
+          }
+          update.run(currentTurn, anchorChapter, anchorOffset, row.id)
+        }
+        currentTurn = null
+        if (row.chapter_index != null) {
+          posChapter = row.chapter_index
+          posOffset = row.end_offset ?? posOffset
+        }
+      }
+    }
+  })
+  tx()
+
+  if (exists.n === 0) {
+    const count = messages.length
+    instance
+      .prepare(`INSERT INTO meta (key, value) VALUES ('history_migration', ?)`)
+      .run(count > 0 ? 'pending' : 'done')
+  }
 }
 
 let db: Database.Database | null = null
+let dbFile: string | null = null
 
 export function initDatabase(file: string): Database.Database {
   const dir = dirname(file)
@@ -107,12 +217,44 @@ export function initDatabase(file: string): Database.Database {
   instance.exec(SCHEMA)
   migrate(instance)
   db = instance
+  dbFile = file
   return instance
 }
 
 export function getDb(): Database.Database {
   if (!db) throw new Error('数据库尚未初始化')
   return db
+}
+
+export function getDatabaseFile(): string | null {
+  return dbFile
+}
+
+export function getMeta(key: string): string | null {
+  const row = getDb().prepare('SELECT value FROM meta WHERE key = ?').get(key) as
+    | { value: string }
+    | undefined
+  return row?.value ?? null
+}
+
+export function setMeta(key: string, value: string): void {
+  getDb()
+    .prepare(
+      `INSERT INTO meta (key, value) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+    )
+    .run(key, value)
+}
+
+export async function backupDatabase(): Promise<string | null> {
+  if (!db || !dbFile) return null
+  const stamp = new Date()
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\..+$/, '')
+  const target = `${dbFile}.backup-${stamp}`
+  await db.backup(target)
+  return target
 }
 
 export function closeDatabase(): void {

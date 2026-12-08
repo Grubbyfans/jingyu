@@ -9,11 +9,18 @@ import type {
   MessageStatus,
   Project,
   RegenerateRange,
+  RemoveTurnResult,
   Settings,
   UndoResult
 } from '@shared/types'
-import { DEFAULT_SETTINGS, normalizeAppDisplayName } from '@shared/constants'
-import { getDb } from './db'
+import {
+  DEFAULT_HISTORY_RETENTION,
+  DEFAULT_SETTINGS,
+  HISTORY_RETENTION_OPTIONS,
+  normalizeAppDisplayName
+} from '@shared/constants'
+import { isTocPageTitle } from '@shared/toc'
+import { getDb, getMeta, setMeta } from './db'
 
 interface BookRow {
   id: string
@@ -70,6 +77,9 @@ interface MessageRow {
   start_offset: number | null
   end_offset: number | null
   status: string
+  turn_id: string | null
+  turn_start_chapter: number | null
+  turn_start_offset: number | null
   created_at: number
 }
 
@@ -155,6 +165,9 @@ function mapMessage(row: MessageRow): ChatMessage {
     startOffset: row.start_offset,
     endOffset: row.end_offset,
     status: row.status as MessageStatus,
+    turnId: row.turn_id,
+    turnStartChapter: row.turn_start_chapter,
+    turnStartOffset: row.turn_start_offset,
     createdAt: row.created_at,
     seq: row.seq
   }
@@ -188,6 +201,24 @@ export interface ChapterInput {
   content: string
 }
 
+export interface TocInput {
+  title: string
+  level: number
+  chapterIndex: number | null
+  charOffset: number
+}
+
+function insertTocEntries(bookId: string, entries: TocInput[]): void {
+  if (entries.length === 0) return
+  const insert = getDb().prepare(
+    `INSERT INTO toc_entries (book_id, idx, title, level, chapter_index, char_offset)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  )
+  entries.forEach((entry, index) => {
+    insert.run(bookId, index, entry.title, entry.level, entry.chapterIndex, entry.charOffset)
+  })
+}
+
 export function insertBookWithChapters(
   meta: {
     title: string
@@ -199,7 +230,8 @@ export function insertBookWithChapters(
     originalFilename: string
     fileSize: number
   },
-  chapters: ChapterInput[]
+  chapters: ChapterInput[],
+  toc: TocInput[] = []
 ): Book {
   const db = getDb()
   const id = randomUUID()
@@ -227,6 +259,7 @@ export function insertBookWithChapters(
     chapters.forEach((chapter, index) => {
       insertChapter.run(id, index, chapter.title, chapter.content, chapter.content.length)
     })
+    insertTocEntries(id, toc)
   })
   tx()
   const book = getBook(id)
@@ -238,32 +271,78 @@ export function updateBookEncoding(id: string, encoding: string | null): void {
   getDb().prepare('UPDATE books SET encoding = ? WHERE id = ?').run(encoding, id)
 }
 
-export function replaceChapters(bookId: string, chapters: ChapterInput[]): number {
+export interface ReparseOutcome {
+  affectedConversations: number
+  clearedMessages: number
+}
+
+export function replaceChapters(
+  bookId: string,
+  chapters: ChapterInput[],
+  toc: TocInput[] = []
+): ReparseOutcome {
   const db = getDb()
+  const oldChapters = db
+    .prepare('SELECT idx, title FROM chapters WHERE book_id = ? ORDER BY idx ASC')
+    .all(bookId) as { idx: number; title: string }[]
   const conversations = db
-    .prepare('SELECT id FROM conversations WHERE book_id = ?')
-    .all(bookId) as { id: string }[]
+    .prepare('SELECT id, chapter_index, char_offset FROM conversations WHERE book_id = ?')
+    .all(bookId) as { id: string; chapter_index: number; char_offset: number }[]
+
+  const identical =
+    oldChapters.length === chapters.length &&
+    oldChapters.every((old, i) => old.title === chapters[i].title)
+
+  const mapping = new Map<number, number>()
+  if (!identical) {
+    const byTitle = new Map<string, number[]>()
+    chapters.forEach((chapter, index) => {
+      const list = byTitle.get(chapter.title) ?? []
+      list.push(index)
+      byTitle.set(chapter.title, list)
+    })
+    for (const old of oldChapters) {
+      const list = byTitle.get(old.title) ?? []
+      if (list.length !== 1) {
+        throw new Error(`章节「${old.title}」无法可靠映射，已中止重新解析，原有数据保持不变`)
+      }
+      mapping.set(old.idx, list[0])
+    }
+  }
+
   const deleteChapters = db.prepare('DELETE FROM chapters WHERE book_id = ?')
   const insertChapter = db.prepare(
     'INSERT INTO chapters (book_id, idx, title, content, length) VALUES (?, ?, ?, ?, ?)'
   )
   const clearMessages = db.prepare('DELETE FROM messages WHERE conversation_id = ?')
-  const resetPos = db.prepare(
-    'UPDATE conversations SET chapter_index = 0, char_offset = 0, updated_at = ? WHERE id = ?'
+  const setPosition = db.prepare(
+    'UPDATE conversations SET chapter_index = ?, char_offset = ?, updated_at = ? WHERE id = ?'
   )
   const tx = db.transaction(() => {
     deleteChapters.run(bookId)
+    db.prepare('DELETE FROM toc_entries WHERE book_id = ?').run(bookId)
     chapters.forEach((chapter, index) => {
       insertChapter.run(bookId, index, chapter.title, chapter.content, chapter.content.length)
     })
+    insertTocEntries(bookId, toc)
     const now = Date.now()
+    let cleared = 0
     for (const conv of conversations) {
-      clearMessages.run(conv.id)
-      resetPos.run(now, conv.id)
+      const target = identical
+        ? Math.min(Math.max(conv.chapter_index, 0), Math.max(chapters.length - 1, 0))
+        : mapping.get(conv.chapter_index)
+      if (target == null || !chapters[target]) throw new Error('关联会话的阅读位置无法映射')
+      const offset = Math.min(Math.max(conv.char_offset, 0), chapters[target].content.length)
+      setPosition.run(target, offset, now, conv.id)
+      if (!identical) {
+        clearMessages.run(conv.id)
+        cleared += 1
+      }
     }
+    return cleared
   })
-  tx()
-  return conversations.length
+  const clearedMessages = tx()
+  return { affectedConversations: conversations.length, clearedMessages }
 }
 
 export function deleteBook(bookId: string): number {
@@ -297,6 +376,32 @@ export function getChapterCount(bookId: string): number {
     .prepare('SELECT COUNT(*) AS n FROM chapters WHERE book_id = ?')
     .get(bookId) as { n: number }
   return row?.n ?? 0
+}
+
+export interface StoredTocEntry extends TocInput {
+  index: number
+}
+
+export function getStoredToc(bookId: string): StoredTocEntry[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT idx, title, level, chapter_index, char_offset
+       FROM toc_entries WHERE book_id = ? ORDER BY idx ASC`
+    )
+    .all(bookId) as {
+    idx: number
+    title: string
+    level: number
+    chapter_index: number | null
+    char_offset: number
+  }[]
+  return rows.map((row) => ({
+    index: row.idx,
+    title: row.title,
+    level: row.level,
+    chapterIndex: row.chapter_index,
+    charOffset: row.char_offset
+  }))
 }
 
 /* ------------------------------ projects ------------------------------ */
@@ -407,14 +512,35 @@ export function getConversation(id: string): Conversation {
   return mapConversation(row)
 }
 
-export function createConversation(bookId: string, title: string): Conversation {
+function initialChapterIndex(bookId: string, format: BookFormat): number {
+  const rows = getDb()
+    .prepare('SELECT idx, title, length FROM chapters WHERE book_id = ? ORDER BY idx ASC')
+    .all(bookId) as { idx: number; title: string; length: number }[]
+  const skipTocPages = format === 'epub'
+  const found = rows.find(
+    (row) => row.length > 0 && !(skipTocPages && isTocPageTitle(row.title))
+  )
+  return found ? found.idx : 0
+}
+
+export function createConversation(
+  bookId: string,
+  title: string,
+  projectId: string | null = null
+): Conversation {
   const db = getDb()
+  const book = db.prepare('SELECT format FROM books WHERE id = ?').get(bookId) as
+    | { format: string }
+    | undefined
+  if (!book) throw new Error('书籍不存在')
+  if (projectId && !getProject(projectId)) throw new Error('项目不存在')
   const id = randomUUID()
   const now = Date.now()
+  const chapterIndex = initialChapterIndex(bookId, book.format as BookFormat)
   db.prepare(
-    `INSERT INTO conversations (id, book_id, title, chapter_index, char_offset, created_at, updated_at)
-     VALUES (?, ?, ?, 0, 0, ?, ?)`
-  ).run(id, bookId, title, now, now)
+    `INSERT INTO conversations (id, book_id, title, chapter_index, char_offset, created_at, updated_at, project_id)
+     VALUES (?, ?, ?, ?, 0, ?, ?, ?)`
+  ).run(id, bookId, title, chapterIndex, now, now, projectId)
   return getConversation(id)
 }
 
@@ -448,10 +574,13 @@ export function setConversationArchived(id: string, archived: boolean): Conversa
 }
 
 export function moveConversationToProject(id: string, projectId: string | null): Conversation {
-  if (projectId && !getProject(projectId)) throw new Error('项目不存在')
+  const conv = getConversation(id)
+  const target = projectId || null
+  if (conv.projectId === target) return conv
+  if (target && !getProject(target)) throw new Error('项目不存在')
   getDb()
-    .prepare('UPDATE conversations SET project_id = ?, archived = 0 WHERE id = ?')
-    .run(projectId, id)
+    .prepare('UPDATE conversations SET project_id = ?, updated_at = ? WHERE id = ?')
+    .run(target, Date.now(), id)
   return getConversation(id)
 }
 
@@ -466,12 +595,14 @@ export function clearConversationMessages(id: string): void {
 
 export function resetConversation(id: string): Conversation {
   const db = getDb()
+  const conv = getConversation(id)
   const now = Date.now()
+  const chapterIndex = initialChapterIndex(conv.bookId, conv.bookFormat)
   const tx = db.transaction(() => {
     db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(id)
     db.prepare(
-      'UPDATE conversations SET chapter_index = 0, char_offset = 0, updated_at = ? WHERE id = ?'
-    ).run(now, id)
+      'UPDATE conversations SET chapter_index = ?, char_offset = 0, updated_at = ? WHERE id = ?'
+    ).run(chapterIndex, now, id)
   })
   tx()
   return getConversation(id)
@@ -488,6 +619,48 @@ export function jumpConversationToChapter(id: string, chapterIndex: number): Con
   })
   tx()
   return getConversation(id)
+}
+
+export function jumpConversationKeepHistory(
+  conversationId: string,
+  chapterIndex: number,
+  charOffset: number,
+  message: string
+): { message: ChatMessage; conversation: Conversation } {
+  const db = getDb()
+  const conv = db
+    .prepare('SELECT book_id, chapter_index, char_offset FROM conversations WHERE id = ?')
+    .get(conversationId) as
+    | { book_id: string; chapter_index: number; char_offset: number }
+    | undefined
+  if (!conv) throw new Error('会话不存在或已被删除')
+  const chapter = getChapter(conv.book_id, chapterIndex)
+  if (!chapter) throw new Error('目标章节不存在')
+  const offset = Math.max(0, Math.min(charOffset, chapter.content.length))
+  const id = randomUUID()
+  const turnId = randomUUID()
+  const now = Date.now()
+  const tx = db.transaction(() => {
+    db.prepare(
+      `INSERT INTO messages (id, conversation_id, role, content, status, turn_id,
+         turn_start_chapter, turn_start_offset, created_at)
+       VALUES (?, ?, 'user', ?, 'complete', ?, ?, ?, ?)`
+    ).run(
+      id,
+      conversationId,
+      message,
+      turnId,
+      conv.chapter_index,
+      conv.char_offset,
+      now
+    )
+    db.prepare(
+      'UPDATE conversations SET chapter_index = ?, char_offset = ?, updated_at = ? WHERE id = ?'
+    ).run(chapterIndex, offset, now, conversationId)
+  })
+  tx()
+  const row = db.prepare(`${MESSAGE_SELECT} WHERE id = ?`).get(id) as MessageRow
+  return { message: mapMessage(row), conversation: getConversation(conversationId) }
 }
 
 export function countConversationsByBook(bookId: string): number {
@@ -508,42 +681,106 @@ export function getLatestConversationForBook(bookId: string): Conversation | nul
 
 const MESSAGE_SELECT = `
   SELECT rowid AS seq, id, conversation_id, role, content, chapter_title,
-         chapter_index, start_offset, end_offset, status, created_at
+         chapter_index, start_offset, end_offset, status, turn_id,
+         turn_start_chapter, turn_start_offset, created_at
   FROM messages
 `
 
+/* 历史只保留数据库中现有的消息（写入时即按保留轮数整理），不再无限分页。 */
 export function getHistory(
   conversationId: string,
-  beforeSeq: number | null,
-  limit: number
+  _beforeSeq: number | null,
+  _limit: number
 ): HistoryPage {
+  const rows = getDb()
+    .prepare(`${MESSAGE_SELECT} WHERE conversation_id = ? ORDER BY rowid ASC`)
+    .all(conversationId) as MessageRow[]
+  return { messages: rows.map(mapMessage), hasMore: false }
+}
+
+function turnHasAssistant(conversationId: string, turnId: string): boolean {
+  const row = getDb()
+    .prepare(
+      `SELECT COUNT(*) AS n FROM messages
+       WHERE conversation_id = ? AND turn_id = ? AND role = 'assistant'`
+    )
+    .get(conversationId, turnId) as { n: number }
+  return (row?.n ?? 0) > 0
+}
+
+/* 删除超出保留轮数的完整对话，只整理消息，不改变阅读位置。 */
+export function trimConversation(conversationId: string, retention: number): string[] {
   const db = getDb()
-  const cap = Math.max(1, Math.min(limit, 200))
-  const rows = (
-    beforeSeq == null
-      ? db
-          .prepare(`${MESSAGE_SELECT} WHERE conversation_id = ? ORDER BY rowid DESC LIMIT ?`)
-          .all(conversationId, cap + 1)
-      : db
-          .prepare(
-            `${MESSAGE_SELECT} WHERE conversation_id = ? AND rowid < ? ORDER BY rowid DESC LIMIT ?`
-          )
-          .all(conversationId, beforeSeq, cap + 1)
-  ) as MessageRow[]
-  const hasMore = rows.length > cap
-  const page = hasMore ? rows.slice(0, cap) : rows
-  page.reverse()
-  return { messages: page.map(mapMessage), hasMore }
+  const keep = Math.max(1, retention)
+  const kept = db
+    .prepare(
+      `SELECT turn_id, MIN(rowid) AS first_seq
+       FROM messages
+       WHERE conversation_id = ? AND turn_id IS NOT NULL AND role = 'assistant'
+       GROUP BY turn_id ORDER BY first_seq DESC LIMIT ?`
+    )
+    .all(conversationId, keep) as { turn_id: string; first_seq: number }[]
+  if (kept.length < keep) return []
+  const keepIds = new Set(kept.map((item) => item.turn_id))
+  const allTurns = db
+    .prepare(
+      `SELECT DISTINCT turn_id FROM messages
+       WHERE conversation_id = ? AND turn_id IS NOT NULL`
+    )
+    .all(conversationId) as { turn_id: string }[]
+  const stale = allTurns
+    .map((item) => item.turn_id)
+    .filter((turnId) => !keepIds.has(turnId) && turnHasAssistant(conversationId, turnId))
+  if (stale.length === 0) return []
+  const selectIds = db.prepare(
+    'SELECT id FROM messages WHERE conversation_id = ? AND turn_id = ? ORDER BY rowid ASC'
+  )
+  const remove = db.prepare('DELETE FROM messages WHERE conversation_id = ? AND turn_id = ?')
+  const removed: string[] = []
+  for (const turnId of stale) {
+    const ids = selectIds.all(conversationId, turnId) as { id: string }[]
+    for (const row of ids) removed.push(row.id)
+    remove.run(conversationId, turnId)
+  }
+  return removed
+}
+
+export function enforceHistoryRetentionAll(retention?: number): string[] {
+  const db = getDb()
+  const cap = retention ?? readSettings().historyRetentionTurns
+  const conversations = db.prepare('SELECT id FROM conversations').all() as { id: string }[]
+  const removed: string[] = []
+  const tx = db.transaction(() => {
+    for (const conv of conversations) {
+      removed.push(...trimConversation(conv.id, cap))
+    }
+  })
+  tx()
+  return removed
+}
+
+export function isHistoryMigrationPending(): boolean {
+  return getMeta('history_migration') === 'pending'
+}
+
+export function markHistoryMigrationDone(): void {
+  setMeta('history_migration', 'done')
 }
 
 export function addUserMessage(conversationId: string, content: string): ChatMessage {
   const db = getDb()
+  const conv = db
+    .prepare('SELECT chapter_index, char_offset FROM conversations WHERE id = ?')
+    .get(conversationId) as { chapter_index: number; char_offset: number } | undefined
+  if (!conv) throw new Error('会话不存在或已被删除')
   const id = randomUUID()
+  const turnId = randomUUID()
   const now = Date.now()
   db.prepare(
-    `INSERT INTO messages (id, conversation_id, role, content, status, created_at)
-     VALUES (?, ?, 'user', ?, 'complete', ?)`
-  ).run(id, conversationId, content, now)
+    `INSERT INTO messages (id, conversation_id, role, content, status, turn_id,
+       turn_start_chapter, turn_start_offset, created_at)
+     VALUES (?, ?, 'user', ?, 'complete', ?, ?, ?, ?)`
+  ).run(id, conversationId, content, turnId, conv.chapter_index, conv.char_offset, now)
   db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(now, conversationId)
   const row = db.prepare(`${MESSAGE_SELECT} WHERE id = ?`).get(id) as MessageRow
   return mapMessage(row)
@@ -551,6 +788,7 @@ export function addUserMessage(conversationId: string, content: string): ChatMes
 
 export interface AssistantMessageInput {
   conversationId: string
+  turnId: string
   content: string
   chapterTitle: string | null
   chapterIndex: number
@@ -559,17 +797,31 @@ export interface AssistantMessageInput {
   status: MessageStatus
 }
 
-export function insertAssistantAndAdvance(
-  input: AssistantMessageInput
-): { message: ChatMessage; conversation: Conversation } {
+export function insertAssistantAndAdvance(input: AssistantMessageInput): {
+  message: ChatMessage
+  conversation: Conversation
+  removedMessageIds: string[]
+} {
   const db = getDb()
+  const turn = db
+    .prepare(
+      `SELECT turn_start_chapter, turn_start_offset FROM messages
+       WHERE conversation_id = ? AND turn_id = ? AND role = 'user'
+       ORDER BY rowid ASC LIMIT 1`
+    )
+    .get(input.conversationId, input.turnId) as
+    | { turn_start_chapter: number | null; turn_start_offset: number | null }
+    | undefined
+  if (!turn) throw new Error('本轮对话已失效，无法保存')
   const id = randomUUID()
   const now = Date.now()
+  const retention = readSettings().historyRetentionTurns
+  const removedMessageIds: string[] = []
   const tx = db.transaction(() => {
     db.prepare(
       `INSERT INTO messages (id, conversation_id, role, content, chapter_title, chapter_index,
-        start_offset, end_offset, status, created_at)
-       VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?)`
+        start_offset, end_offset, status, turn_id, turn_start_chapter, turn_start_offset, created_at)
+       VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       input.conversationId,
@@ -579,47 +831,114 @@ export function insertAssistantAndAdvance(
       input.startOffset,
       input.endOffset,
       input.status,
+      input.turnId,
+      turn.turn_start_chapter,
+      turn.turn_start_offset,
       now
     )
     db.prepare(
       'UPDATE conversations SET chapter_index = ?, char_offset = ?, updated_at = ? WHERE id = ?'
     ).run(input.chapterIndex, input.endOffset, now, input.conversationId)
+    removedMessageIds.push(...trimConversation(input.conversationId, retention))
   })
   tx()
   const row = db.prepare(`${MESSAGE_SELECT} WHERE id = ?`).get(id) as MessageRow
-  return { message: mapMessage(row), conversation: getConversation(input.conversationId) }
+  return {
+    message: mapMessage(row),
+    conversation: getConversation(input.conversationId),
+    removedMessageIds
+  }
 }
 
 export function undoLastAssistant(conversationId: string, messageId: string): UndoResult {
   const db = getDb()
   const latest = db
     .prepare(
-      'SELECT rowid AS seq, id, role, chapter_index, start_offset FROM messages WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1'
+      `SELECT rowid AS seq, id, role, turn_id FROM messages
+       WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1`
     )
     .get(conversationId) as
-    | {
-        seq: number
-        id: string
-        role: string
-        chapter_index: number | null
-        start_offset: number | null
-      }
+    | { seq: number; id: string; role: string; turn_id: string | null }
     | undefined
   if (!latest) throw new Error('没有可撤回的消息')
-  if (latest.id !== messageId) throw new Error('只能撤回最近一条回复')
+  if (latest.id !== messageId) throw new Error('只能撤回最近一轮对话')
   if (latest.role !== 'assistant') throw new Error('只能撤回助手回复')
-  if (latest.chapter_index == null || latest.start_offset == null) {
-    throw new Error('该消息缺少阅读位置，无法撤回')
-  }
+
   const row = db.prepare(`${MESSAGE_SELECT} WHERE id = ?`).get(messageId) as MessageRow
+
+  if (!latest.turn_id) {
+    if (row.chapter_index == null || row.start_offset == null) {
+      throw new Error('该消息缺少阅读位置，无法撤回')
+    }
+    const tx = db.transaction(() => {
+      db.prepare('DELETE FROM messages WHERE id = ?').run(messageId)
+      db.prepare(
+        'UPDATE conversations SET chapter_index = ?, char_offset = ?, updated_at = ? WHERE id = ?'
+      ).run(row.chapter_index, row.start_offset, Date.now(), conversationId)
+    })
+    tx()
+    return {
+      message: mapMessage(row),
+      conversation: getConversation(conversationId),
+      removedMessageIds: [messageId]
+    }
+  }
+
+  const turnRows = db
+    .prepare(
+      `${MESSAGE_SELECT} WHERE conversation_id = ? AND turn_id = ? ORDER BY rowid ASC`
+    )
+    .all(conversationId, latest.turn_id) as MessageRow[]
+  const anchor = turnRows[0]
+  if (!anchor || anchor.turn_start_chapter == null || anchor.turn_start_offset == null) {
+    throw new Error('这一轮已被整理，无法撤回')
+  }
+  const removedMessageIds = turnRows.map((item) => item.id)
   const tx = db.transaction(() => {
-    db.prepare('DELETE FROM messages WHERE id = ?').run(messageId)
+    db.prepare('DELETE FROM messages WHERE conversation_id = ? AND turn_id = ?').run(
+      conversationId,
+      latest.turn_id
+    )
     db.prepare(
       'UPDATE conversations SET chapter_index = ?, char_offset = ?, updated_at = ? WHERE id = ?'
-    ).run(latest.chapter_index, latest.start_offset, Date.now(), conversationId)
+    ).run(anchor.turn_start_chapter, anchor.turn_start_offset, Date.now(), conversationId)
   })
   tx()
-  return { message: mapMessage(row), conversation: getConversation(conversationId) }
+  return {
+    message: mapMessage(row),
+    conversation: getConversation(conversationId),
+    removedMessageIds
+  }
+}
+
+export function removeTurn(conversationId: string, turnId: string): RemoveTurnResult {
+  const db = getDb()
+  const rows = db
+    .prepare(`${MESSAGE_SELECT} WHERE conversation_id = ? AND turn_id = ? ORDER BY rowid ASC`)
+    .all(conversationId, turnId) as MessageRow[]
+  if (rows.length === 0) return { removedMessageIds: [] }
+  const latest = db
+    .prepare('SELECT turn_id FROM messages WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1')
+    .get(conversationId) as { turn_id: string | null } | undefined
+  const isLatest = latest?.turn_id === turnId
+  const anchor = rows[0]
+  const tx = db.transaction(() => {
+    db.prepare('DELETE FROM messages WHERE conversation_id = ? AND turn_id = ?').run(
+      conversationId,
+      turnId
+    )
+    if (
+      isLatest &&
+      anchor?.turn_start_chapter != null &&
+      anchor?.turn_start_offset != null
+    ) {
+      db.prepare(
+        'UPDATE conversations SET chapter_index = ?, char_offset = ?, updated_at = ? WHERE id = ?'
+      ).run(anchor.turn_start_chapter, anchor.turn_start_offset, Date.now(), conversationId)
+    }
+  })
+  tx()
+  return { removedMessageIds: rows.map((item) => item.id) }
 }
 
 export function getRegenerateRange(messageId: string): RegenerateRange {
@@ -666,6 +985,13 @@ export function getRegenerateRange(messageId: string): RegenerateRange {
 
 /* ------------------------------ settings ------------------------------ */
 
+function normalizeRetention(value: unknown): number {
+  const num = Number(value)
+  return (HISTORY_RETENTION_OPTIONS as readonly number[]).includes(num)
+    ? num
+    : DEFAULT_HISTORY_RETENTION
+}
+
 export function readSettings(): Settings {
   const row = getDb().prepare(`SELECT value FROM settings WHERE key = 'app'`).get() as
     | { value: string }
@@ -676,7 +1002,8 @@ export function readSettings(): Settings {
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
-      appDisplayName: normalizeAppDisplayName(parsed.appDisplayName)
+      appDisplayName: normalizeAppDisplayName(parsed.appDisplayName),
+      historyRetentionTurns: normalizeRetention(parsed.historyRetentionTurns)
     }
   } catch {
     return { ...DEFAULT_SETTINGS }
@@ -684,12 +1011,20 @@ export function readSettings(): Settings {
 }
 
 export function writeSettings(patch: Partial<Settings>): Settings {
-  const next = { ...readSettings(), ...patch }
-  getDb()
-    .prepare(
+  const previous = readSettings()
+  const next = { ...previous, ...patch }
+  next.historyRetentionTurns = normalizeRetention(next.historyRetentionTurns)
+  const db = getDb()
+  const shrink =
+    patch.historyRetentionTurns !== undefined &&
+    next.historyRetentionTurns < previous.historyRetentionTurns
+  const tx = db.transaction(() => {
+    db.prepare(
       `INSERT INTO settings (key, value) VALUES ('app', ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`
-    )
-    .run(JSON.stringify(next))
+    ).run(JSON.stringify(next))
+    if (shrink) enforceHistoryRetentionAll(next.historyRetentionTurns)
+  })
+  tx()
   return next
 }

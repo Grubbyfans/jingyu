@@ -19,7 +19,8 @@
     "selftest": "esbuild scripts/selftest.ts --bundle --platform=node --format=cjs --outfile=out/selftest.cjs --alias:@shared=./src/shared --external:better-sqlite3 --external:chardet --external:iconv-lite --external:jszip --external:cheerio && node out/selftest.cjs",
     "dist:mac": "electron-vite build && electron-builder --mac",
     "dist:win": "electron-vite build && electron-builder --win",
-    "dist:dir": "electron-vite build && electron-builder --dir"
+    "dist:dir": "electron-vite build && electron-builder --dir",
+    "e2e": "electron-vite build && electron scripts/e2e.cjs"
   },
   "dependencies": {
     "better-sqlite3": "^11.7.0",

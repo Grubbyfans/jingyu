@@ -120,7 +120,100 @@ async function makeEpub() {
   fs.writeFileSync(path.join(outDir, '山中记.epub'), buf)
 }
 
-makeEpub().then(() => {
-  console.log('samples written to', outDir)
-  console.log(fs.readdirSync(outDir))
-})
+async function makeMultiTocEpub() {
+  const zip = new JSZip()
+  zip.file('mimetype', 'application/epub+zip')
+  zip.file(
+    'META-INF/container.xml',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>`
+  )
+  zip.file(
+    'OEBPS/nav.xhtml',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>目录</title></head>
+<body>
+  <nav epub:type="toc">
+    <h1>目录</h1>
+    <ol>
+      <li><a href="text/part1.xhtml">第一卷 山</a>
+        <ol>
+          <li><a href="text/part1.xhtml#ch1">第一章 雾</a></li>
+          <li><a href="text/part1.xhtml#ch2">第二章 光</a></li>
+        </ol>
+      </li>
+      <li><a href="text/part2.xhtml#ch3">第三章 归</a></li>
+    </ol>
+  </nav>
+</body></html>`
+  )
+  const tocLinks = []
+  for (let i = 1; i <= 10; i++) {
+    tocLinks.push(`<li><a href="text/part${i % 2 === 0 ? 2 : 1}.xhtml">条目 ${i}</a></li>`)
+  }
+  zip.file(
+    'OEBPS/text/toc-page.xhtml',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>目录</title></head>
+<body><h1>目录</h1><ul>${tocLinks.join('')}</ul></body></html>`
+  )
+  zip.file(
+    'OEBPS/text/part1.xhtml',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第一卷 山</title></head>
+<body>
+  <h1>第一卷 山</h1>
+  <h2 id="ch1">第一章 雾</h2>
+  <p>雾从谷底升起，沿着松林的边缘慢慢铺开。山路上没有人，只有鸟声在树梢间来回。</p>
+  <p>他站在石阶前，看见远处的屋脊被雾吞没，又缓缓露出来。</p>
+  <h2 id="ch2">第二章 光</h2>
+  <p>太阳升高以后，雾散得很快。光落在湿漉漉的瓦片上，亮得有些刺眼。</p>
+  <p><span id="note">这一段里有一个行内锚点</span>，用来检查锚点是否会落到段落开头。</p>
+</body></html>`
+  )
+  zip.file(
+    'OEBPS/text/part2.xhtml',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第三章 归</title></head>
+<body>
+  <h2 id="ch3">第三章 归</h2>
+  <p>傍晚的时候，他沿着原路下山。风从背后吹来，把衣角吹得猎猎作响。</p>
+</body></html>`
+  )
+  zip.file(
+    'OEBPS/content.opf',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>多级目录</dc:title>
+    <dc:creator>测试作者</dc:creator>
+    <dc:identifier id="bid">urn:uuid:jingyu-multitoc</dc:identifier>
+    <dc:language>zh-CN</dc:language>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="tocpage" href="text/toc-page.xhtml" media-type="application/xhtml+xml"/>
+    <item id="p1" href="text/part1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="p2" href="text/part2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine>
+    <itemref idref="tocpage"/>
+    <itemref idref="p1"/>
+    <itemref idref="p2"/>
+  </spine>
+</package>`
+  )
+  const buf = await zip.generateAsync({ type: 'nodebuffer' })
+  fs.writeFileSync(path.join(outDir, '多级目录.epub'), buf)
+}
+
+makeEpub()
+  .then(makeMultiTocEpub)
+  .then(() => {
+    console.log('samples written to', outDir)
+    console.log(fs.readdirSync(outDir))
+  })

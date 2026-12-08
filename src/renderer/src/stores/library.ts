@@ -2,16 +2,32 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import type { Book, Conversation, ImportResponse, Project } from '@shared/types'
 
+export interface DraftChat {
+  id: string
+  projectId: string | null
+  text: string
+}
+
+let draftSeq = 0
+function nextDraftId(): string {
+  draftSeq += 1
+  return `draft-${Date.now()}-${draftSeq}`
+}
+
 export const useLibraryStore = defineStore('library', () => {
   const books = ref<Book[]>([])
   const conversations = ref<Conversation[]>([])
   const projects = ref<Project[]>([])
   const activeConversationId = ref<string | null>(null)
+  const draft = ref<DraftChat | null>(null)
+  const contextProjectId = ref<string | null>(null)
+  const pendingComposerText = ref<string | null>(null)
   const loading = ref(false)
 
   const activeConversation = computed<Conversation | null>(
     () => conversations.value.find((c) => c.id === activeConversationId.value) ?? null
   )
+  const isDraft = computed(() => !!draft.value && !activeConversation.value)
   const activeBook = computed<Book | null>(() => {
     const conv = activeConversation.value
     if (!conv) return null
@@ -21,6 +37,13 @@ export const useLibraryStore = defineStore('library', () => {
     const conv = activeConversation.value
     if (!conv?.projectId) return null
     return projects.value.find((p) => p.id === conv.projectId) ?? null
+  })
+  const currentProject = computed<Project | null>(() => {
+    if (isDraft.value) {
+      const id = draft.value?.projectId
+      return id ? (projects.value.find((p) => p.id === id) ?? null) : null
+    }
+    return activeProject.value
   })
   const lastConversation = computed<Conversation | null>(() => {
     const sorted = [...conversations.value].sort((a, b) => b.updatedAt - a.updatedAt)
@@ -57,6 +80,40 @@ export const useLibraryStore = defineStore('library', () => {
 
   function setActive(id: string | null): void {
     activeConversationId.value = id
+    if (id) draft.value = null
+  }
+
+  function startDraft(projectId?: string | null): DraftChat {
+    activeConversationId.value = null
+    const draftChat: DraftChat = {
+      id: nextDraftId(),
+      projectId: projectId === undefined ? contextProjectId.value : projectId,
+      text: ''
+    }
+    draft.value = draftChat
+    return draftChat
+  }
+
+  function clearDraft(): void {
+    draft.value = null
+  }
+
+  function setDraftProject(projectId: string | null): void {
+    if (draft.value) draft.value.projectId = projectId
+  }
+
+  function setDraftText(text: string): void {
+    if (draft.value) draft.value.text = text
+  }
+
+  function setContextProject(projectId: string | null): void {
+    contextProjectId.value = projectId
+  }
+
+  function takePendingText(): string | null {
+    const text = pendingComposerText.value
+    pendingComposerText.value = null
+    return text
   }
 
   function applyConversation(conversation: Conversation): void {
@@ -76,8 +133,12 @@ export const useLibraryStore = defineStore('library', () => {
     return result
   }
 
-  async function createConversation(bookId: string, title?: string): Promise<Conversation> {
-    const conv = await window.api.conversations.create(bookId, title)
+  async function createConversation(
+    bookId: string,
+    title?: string,
+    projectId?: string | null
+  ): Promise<Conversation> {
+    const conv = await window.api.conversations.create(bookId, title, projectId)
     await refreshConversations()
     await refreshProjects()
     return conv
@@ -112,11 +173,10 @@ export const useLibraryStore = defineStore('library', () => {
     return conv
   }
 
-  async function removeBook(bookId: string, deleteConversations: boolean): Promise<number> {
-    const res = await window.api.library.deleteBook(bookId, deleteConversations)
+  async function removeBook(bookId: string): Promise<void> {
+    await window.api.library.deleteBook(bookId)
     if (activeConversation.value?.bookId === bookId) activeConversationId.value = null
     await refreshAll()
-    return res.deletedConversations
   }
 
   async function createProject(name: string): Promise<Project> {
@@ -168,10 +228,15 @@ export const useLibraryStore = defineStore('library', () => {
     conversations,
     projects,
     activeConversationId,
+    draft,
+    contextProjectId,
+    pendingComposerText,
     loading,
     activeConversation,
+    isDraft,
     activeBook,
     activeProject,
+    currentProject,
     lastConversation,
     refreshBooks,
     refreshConversations,
@@ -193,6 +258,12 @@ export const useLibraryStore = defineStore('library', () => {
     moveProject,
     setPinned,
     setArchived,
-    moveConversationToProject
+    moveConversationToProject,
+    startDraft,
+    clearDraft,
+    setDraftProject,
+    setDraftText,
+    setContextProject,
+    takePendingText
   }
 })

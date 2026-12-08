@@ -67,6 +67,9 @@ export const TXT_ENCODINGS = [
   { key: 'big5', label: 'Big5' }
 ]
 
+export const HISTORY_RETENTION_OPTIONS = [5, 10, 20, 50] as const
+export const DEFAULT_HISTORY_RETENTION = 10
+
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'system',
   appDisplayName: APP_NAME,
@@ -84,6 +87,7 @@ export const DEFAULT_SETTINGS: Settings = {
   lastConversationId: null,
   windowBounds: null,
   hasSeenWelcome: false,
+  historyRetentionTurns: DEFAULT_HISTORY_RETENTION,
   pinnedOpen: true,
   projectsOpen: true,
   recentOpen: true,

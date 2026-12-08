@@ -191,32 +191,98 @@ function projectMore(event: MouseEvent, index: number, projectId: string): void 
   menu.openProjectMenu(rect.right + 4, rect.top, project, index)
 }
 
-async function newChat(event: MouseEvent): Promise<void> {
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  if (library.books.length === 0) {
-    await actions.importViaDialog()
-    return
-  }
-  const items = library.books.slice(0, 12).map((book) => ({
-    label: book.title,
-    icon: 'bookOpen',
-    action: () => {
-      void actions.openLatestForBook(book.id)
-    }
-  }))
-  items.push({ divider: true } as never)
-  items.push({
-    label: COPY.composer.attach,
-    icon: 'filePlus',
-    action: () => {
-      void actions.importViaDialog()
-    }
-  } as never)
-  ui.openMenu(rect.left, rect.bottom + 6, items as never)
+async function newChat(): Promise<void> {
+  await actions.startDraft()
 }
 
 function openHome(): void {
   void actions.openHome()
+}
+
+const draggingConvId = ref<string | null>(null)
+const dropTarget = ref<string | null>(null)
+let expandTimer: number | null = null
+
+function clearExpandTimer(): void {
+  if (expandTimer != null) {
+    window.clearTimeout(expandTimer)
+    expandTimer = null
+  }
+}
+
+function clearDrop(): void {
+  dropTarget.value = null
+  clearExpandTimer()
+}
+
+function onConvDragStart(event: DragEvent, conv: Conversation): void {
+  draggingConvId.value = conv.id
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', conv.id)
+  }
+}
+
+function onConvDragEnd(): void {
+  draggingConvId.value = null
+  clearDrop()
+}
+
+function onProjectDragOver(event: DragEvent, projectId: string): void {
+  if (!draggingConvId.value) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  dropTarget.value = projectId
+  if (projectCollapsed(projectId) && expandTimer == null) {
+    expandTimer = window.setTimeout(() => {
+      expandTimer = null
+      if (projectCollapsed(projectId)) void settings.update({
+        collapsedProjects: settings.settings.collapsedProjects.filter((id) => id !== projectId)
+      })
+    }, 600)
+  }
+}
+
+function onProjectDragLeave(event: DragEvent, projectId: string): void {
+  if (dropTarget.value !== projectId) return
+  const el = event.currentTarget as HTMLElement | null
+  const next = event.relatedTarget
+  if (el && next instanceof Node && el.contains(next)) return
+  dropTarget.value = null
+  clearExpandTimer()
+}
+
+function onProjectDrop(event: DragEvent, projectId: string): void {
+  if (!draggingConvId.value) return
+  event.preventDefault()
+  const convId = draggingConvId.value
+  draggingConvId.value = null
+  clearDrop()
+  void actions.dropConversationToProject(convId, projectId)
+}
+
+function onUngroupedDragOver(event: DragEvent): void {
+  if (!draggingConvId.value) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  dropTarget.value = 'ungrouped'
+}
+
+function onUngroupedDragLeave(event: DragEvent): void {
+  if (dropTarget.value !== 'ungrouped') return
+  const el = event.currentTarget as HTMLElement | null
+  const next = event.relatedTarget
+  if (el && next instanceof Node && el.contains(next)) return
+  dropTarget.value = null
+}
+
+function onUngroupedDrop(event: DragEvent): void {
+  if (!draggingConvId.value) return
+  event.preventDefault()
+  const convId = draggingConvId.value
+  draggingConvId.value = null
+  clearDrop()
+  void actions.dropConversationToProject(convId, null)
 }
 
 async function railSearch(): Promise<void> {
@@ -295,7 +361,17 @@ onBeforeUnmount(() => {
       <div class="rail-top drag" />
       <button
         class="rail-btn"
-        :class="{ active: !library.activeConversation }"
+        :class="{ active: library.isDraft }"
+        :aria-label="COPY.nav.newConversation"
+        v-tip="COPY.nav.newConversation"
+        data-rail="new-chat"
+        @click="newChat"
+      >
+        <AppIcon name="pencil" :size="20" />
+      </button>
+      <button
+        class="rail-btn"
+        :class="{ active: !library.activeConversation && !library.isDraft }"
         :aria-label="COPY.nav.home"
         v-tip="COPY.nav.home"
         data-rail="home"
@@ -393,7 +469,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <button class="new-chat" @click="newChat">
+      <button class="new-chat" :class="{ active: library.isDraft }" @click="newChat">
         <AppIcon name="pencil" :size="17" />
         <span>{{ COPY.sidebar.newChat }}</span>
       </button>
@@ -408,7 +484,10 @@ onBeforeUnmount(() => {
             v-for="conv in searchResults"
             :key="conv.id"
             class="conv-row"
-            :class="{ active: conv.id === library.activeConversationId }"
+            :class="{ active: conv.id === library.activeConversationId, dragging: draggingConvId === conv.id }"
+            draggable="true"
+            @dragstart="onConvDragStart($event, conv)"
+            @dragend="onConvDragEnd"
             @click="actions.openConversation(conv.id)"
             @contextmenu="convMenu($event, conv)"
           >
@@ -438,7 +517,10 @@ onBeforeUnmount(() => {
                 v-for="conv in pinnedItems"
                 :key="conv.id"
                 class="conv-row"
-                :class="{ active: conv.id === library.activeConversationId }"
+                :class="{ active: conv.id === library.activeConversationId, dragging: draggingConvId === conv.id }"
+                draggable="true"
+                @dragstart="onConvDragStart($event, conv)"
+                @dragend="onConvDragEnd"
                 @click="actions.openConversation(conv.id)"
                 @contextmenu="convMenu($event, conv)"
               >
@@ -485,7 +567,14 @@ onBeforeUnmount(() => {
                 :key="group.project.id"
                 class="project"
               >
-                <div class="project-row" @contextmenu="projectMenu($event, index, group.project.id)">
+                <div
+                  class="project-row"
+                  :class="{ 'drop-target': dropTarget === group.project.id }"
+                  @contextmenu="projectMenu($event, index, group.project.id)"
+                  @dragover="onProjectDragOver($event, group.project.id)"
+                  @dragleave="onProjectDragLeave($event, group.project.id)"
+                  @drop="onProjectDrop($event, group.project.id)"
+                >
                   <button
                     class="project-main"
                     :aria-expanded="!projectCollapsed(group.project.id)"
@@ -517,7 +606,10 @@ onBeforeUnmount(() => {
                     v-for="conv in group.items"
                     :key="conv.id"
                     class="conv-row indented"
-                    :class="{ active: conv.id === library.activeConversationId }"
+                    :class="{ active: conv.id === library.activeConversationId, dragging: draggingConvId === conv.id }"
+                    draggable="true"
+                    @dragstart="onConvDragStart($event, conv)"
+                    @dragend="onConvDragEnd"
                     @click="actions.openConversation(conv.id)"
                     @contextmenu="convMenu($event, conv)"
                   >
@@ -543,8 +635,14 @@ onBeforeUnmount(() => {
             </template>
           </div>
 
-          <div class="section">
-            <div class="section-head">
+          <div
+            class="section"
+            :class="{ 'ungrouped-section': dropTarget === 'ungrouped' }"
+            @dragover="onUngroupedDragOver"
+            @dragleave="onUngroupedDragLeave"
+            @drop="onUngroupedDrop"
+          >
+            <div class="section-head" :class="{ 'drop-target': dropTarget === 'ungrouped' }">
               <button class="section-main" @click="toggleSection('recentOpen')">
                 <AppIcon :name="recentOpen ? 'chevronDown' : 'chevronRight'" :size="12" />
                 <span class="section-title">{{ COPY.sidebar.recent }}</span>
@@ -556,7 +654,10 @@ onBeforeUnmount(() => {
                 v-for="conv in recentItems"
                 :key="conv.id"
                 class="conv-row"
-                :class="{ active: conv.id === library.activeConversationId }"
+                :class="{ active: conv.id === library.activeConversationId, dragging: draggingConvId === conv.id }"
+                draggable="true"
+                @dragstart="onConvDragStart($event, conv)"
+                @dragend="onConvDragEnd"
                 @click="actions.openConversation(conv.id)"
                 @contextmenu="convMenu($event, conv)"
               >
@@ -589,7 +690,10 @@ onBeforeUnmount(() => {
                 v-for="conv in archivedItems"
                 :key="conv.id"
                 class="conv-row archived"
-                :class="{ active: conv.id === library.activeConversationId }"
+                :class="{ active: conv.id === library.activeConversationId, dragging: draggingConvId === conv.id }"
+                draggable="true"
+                @dragstart="onConvDragStart($event, conv)"
+                @dragend="onConvDragEnd"
                 @click="actions.openConversation(conv.id)"
                 @contextmenu="convMenu($event, conv)"
               >
@@ -782,6 +886,9 @@ onBeforeUnmount(() => {
 .new-chat:hover {
   background: var(--bg-hover);
 }
+.new-chat.active {
+  background: var(--bg-selected);
+}
 .new-chat .app-icon {
   color: var(--text-secondary);
 }
@@ -804,6 +911,12 @@ onBeforeUnmount(() => {
 .section-head.static {
   padding-left: 8px;
   gap: 8px;
+}
+.section-head.drop-target {
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 .section-main {
   flex: 1;
@@ -877,6 +990,11 @@ onBeforeUnmount(() => {
 .project-row:hover {
   background: var(--bg-hover);
 }
+.project-row.drop-target {
+  background: var(--accent-soft);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
 .project-main {
   flex: 1;
   min-width: 0;
@@ -937,6 +1055,9 @@ onBeforeUnmount(() => {
 }
 .conv-row.archived {
   color: var(--text-tertiary);
+}
+.conv-row.dragging {
+  opacity: 0.45;
 }
 .conv-icon {
   color: var(--text-tertiary);

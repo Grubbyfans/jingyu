@@ -120,9 +120,11 @@ function onDragLeave(): void {
 }
 
 async function onDrop(event: DragEvent): Promise<void> {
-  event.preventDefault()
+  const hasFiles = Array.from(event.dataTransfer?.types ?? []).includes('Files')
   dragDepth = 0
   dragging.value = false
+  if (!hasFiles) return
+  event.preventDefault()
   const files = Array.from(event.dataTransfer?.files ?? [])
   const paths = files.map((file) => window.api.files.getPath(file)).filter((p): p is string => !!p)
   if (paths.length === 0) {
@@ -156,6 +158,29 @@ watch(
   }
 )
 
+async function runHistoryMigration(): Promise<void> {
+  try {
+    const pending = await window.api.settings.pendingHistoryMigration()
+    if (!pending) return
+    const accept = await ui.confirm({
+      title: COPY.dialogs.historyMigrationTitle,
+      message: COPY.dialogs.historyMigrationMessage,
+      confirmText: COPY.dialogs.historyMigrationAccept,
+      cancelText: COPY.dialogs.historyMigrationLater
+    })
+    const result = await window.api.settings.completeHistoryMigration(accept)
+    ui.toast(
+      accept
+        ? COPY.dialogs.historyMigrationDone(result.backupPath)
+        : COPY.dialogs.historyMigrationSkipped,
+      accept ? 'success' : 'info',
+      accept ? 7200 : undefined
+    )
+  } catch (error) {
+    ui.toast((error as Error).message, 'error', 6000)
+  }
+}
+
 async function bootstrap(): Promise<void> {
   try {
     const info = await window.api.info()
@@ -164,6 +189,7 @@ async function bootstrap(): Promise<void> {
     /* ignore */
   }
   await settings.load()
+  await runHistoryMigration()
   await library.refreshAll()
   const last = settings.settings.lastConversationId
   const target = last ? library.conversations.find((c) => c.id === last) : null
@@ -458,6 +484,7 @@ onUnmounted(() => {
   line-height: 1.7;
   color: var(--text-secondary);
   user-select: text;
+  white-space: pre-line;
 }
 .prompt-label {
   margin-top: 14px;

@@ -1,7 +1,8 @@
 import fs from 'fs'
-import { parseTxt, detectEncoding } from '../src/main/parsers/txt'
+import { parseTxt, detectEncoding, matchChapterHeading } from '../src/main/parsers/txt'
 import { parseEpub } from '../src/main/parsers/epub'
 import { sliceChunk, computeChunkEnd } from '../src/shared/reader'
+import { findActiveTocIndex, matchesTocQuery } from '../src/shared/toc'
 
 const dir = '/tmp/jingyu-samples'
 let failures = 0
@@ -60,6 +61,98 @@ async function main() {
   check('css not in text', !all.includes('font-family'), '')
   check('paragraph content kept', all.includes('见字如面'), '')
   check('no duplicate heading line', !epubBook.chapters[0].content.startsWith('第一章'), JSON.stringify(epubBook.chapters[0].content.slice(0, 24)))
+
+  console.log('EPUB MULTI-LEVEL TOC / ANCHORS')
+  const multiBuf = fs.readFileSync(dir + '/多级目录.epub')
+  const multi = await parseEpub(multiBuf, 'fallback')
+  check('multi chapter count = 2', multi.chapters.length === 2, String(multi.chapters.length))
+  check('nav page skipped', !multi.chapters.some((c) => c.content.includes('条目 1')), '')
+  check('multi toc size = 4', multi.toc.length === 4, String(multi.toc.length))
+  check(
+    'multi toc levels',
+    multi.toc.map((e) => e.level).join(',') === '0,1,1,0',
+    multi.toc.map((e) => e.level).join(',')
+  )
+  check('volume entry maps chapter 0', multi.toc[0]?.chapterIndex === 0, String(multi.toc[0]?.chapterIndex))
+  check('second chapter anchor offset > 0', (multi.toc[2]?.charOffset ?? 0) > 0, String(multi.toc[2]?.charOffset))
+  check('chapter 1 title from toc', multi.chapters[0].title === '第一卷 山', multi.chapters[0].title)
+  check('chapter 2 title from toc', multi.chapters[1].title === '第三章 归', multi.chapters[1].title)
+  check(
+    'heading removed from final chapter',
+    !multi.chapters[1].content.startsWith('第三章'),
+    JSON.stringify(multi.chapters[1].content.slice(0, 24))
+  )
+  const anchorOffset = multi.toc[2]?.charOffset ?? 0
+  check(
+    'anchor offset points at chapter heading',
+    multi.chapters[0].content.slice(anchorOffset).startsWith('第二章 光'),
+    JSON.stringify(multi.chapters[0].content.slice(anchorOffset, anchorOffset + 20))
+  )
+  check(
+    'active toc before second heading',
+    findActiveTocIndex(multi.toc, 0, Math.max(0, anchorOffset - 2)) === 1,
+    String(findActiveTocIndex(multi.toc, 0, Math.max(0, anchorOffset - 2)))
+  )
+  check(
+    'active toc after second heading',
+    findActiveTocIndex(multi.toc, 0, anchorOffset) === 2,
+    String(findActiveTocIndex(multi.toc, 0, anchorOffset))
+  )
+  check('search by number', matchesTocQuery(multi.toc[2], '第二章') && matchesTocQuery(multi.toc[2], '2'), '')
+  check(
+    'search 第100章 ignores ordinal-only match',
+    matchesTocQuery({ index: 100, title: '第100章 赤龙', level: 0, chapterIndex: 100, charOffset: 0 }, '第100章', 101) &&
+      !matchesTocQuery({ index: 99, title: '第099章 物以类聚', level: 0, chapterIndex: 99, charOffset: 0 }, '第100章', 100),
+    ''
+  )
+
+  console.log('TXT HEADINGS')
+  const accept: Array<[string, boolean]> = [
+    ['第一章 入山', false],
+    ['第1章 夜雨', false],
+    ['第一百零八章 归人', false],
+    ['第十节 山雨', false],
+    ['第一卷 风起', true],
+    ['序章', false],
+    ['楔子', false],
+    ['番外 一', false],
+    ['后记', false],
+    ['Chapter 12 The Road', false]
+  ]
+  for (const [line, isVolume] of accept) {
+    const info = matchChapterHeading(line)
+    check(`accept heading: ${line}`, !!info && info.volume === isVolume, JSON.stringify(info))
+  }
+  const reject = [
+    '第三百回合时，石昊摆腿横扫，将对手逼退。',
+    '第三回，石昊闭关未出。',
+    '第四回、第五回……',
+    '他翻到第一百零八章，又合上了书。',
+    '第一章讲述了少年离开故乡的故事，篇幅很长',
+    '这是一段普通的正文，不应该被识别成章节标题。'
+  ]
+  for (const line of reject) {
+    check(`reject prose: ${line.slice(0, 12)}`, matchChapterHeading(line) === null, '')
+  }
+
+  console.log('TXT VIRTUAL CHAPTERS')
+  const para = (i: number): string =>
+    `清晨的风从山谷里吹过来，带着松针和湿土的气味。这是第${i}个普通的早晨，远处传来几声鸟鸣，路上的行人还没有出现。`
+  const longText = Array.from({ length: 260 }, (_, i) => para(i)).join('\n\n')
+  const virtual = parseTxt(Buffer.from(longText, 'utf8'), '无标题长文')
+  check('virtual chapter count > 1', virtual.chapters.length > 1, String(virtual.chapters.length))
+  check(
+    'virtual chapters near target size',
+    virtual.chapters.slice(0, -1).every((c) => c.content.length >= 2700 && c.content.length <= 5300),
+    virtual.chapters.map((c) => c.content.length).join(',')
+  )
+  check('virtual boundary at paragraph end', virtual.chapters[0].content.endsWith('。'), virtual.chapters[0].content.slice(-12))
+  check(
+    'virtual toc matches chapters',
+    virtual.toc.length === virtual.chapters.length &&
+      virtual.toc.every((e, i) => e.chapterIndex === i && e.charOffset === 0),
+    ''
+  )
 
   console.log('READER')
   const text = utf8Book.chapters[0].content

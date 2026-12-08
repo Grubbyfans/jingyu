@@ -6,6 +6,7 @@ import { COPY } from '@shared/copy'
 import type { ChatMessage, Conversation, Project } from '@shared/types'
 
 let switchToken = 0
+let attachToken = 0
 
 export function useConversationActions() {
   const library = useLibraryStore()
@@ -19,22 +20,67 @@ export function useConversationActions() {
     if (token !== switchToken) return
     const conversation = await window.api.conversations.get(id)
     if (token !== switchToken) return
+    attachToken++
     library.setActive(id)
+    library.setContextProject(conversation.projectId)
     await chat.load(conversation)
     await settings.update({ lastConversationId: id })
   }
 
   async function openHome(): Promise<void> {
+    switchToken++
+    attachToken++
     if (chat.isBusy) await chat.stop()
     library.setActive(null)
+    library.clearDraft()
+    library.setContextProject(null)
     chat.resetState()
     await settings.update({ lastConversationId: null })
   }
 
-  async function newConversation(bookId: string, title?: string): Promise<void> {
+  async function startDraft(): Promise<void> {
+    switchToken++
+    attachToken++
     if (chat.isBusy) await chat.stop()
-    const conversation = await library.createConversation(bookId, title)
+    const projectId = library.currentProject?.id ?? null
+    library.startDraft(projectId)
+    library.setContextProject(projectId)
+    chat.resetState()
+    await settings.update({ lastConversationId: null })
+  }
+
+  async function newConversation(
+    bookId: string,
+    title?: string,
+    projectId: string | null = null
+  ): Promise<void> {
+    if (chat.isBusy) await chat.stop()
+    const conversation = await library.createConversation(bookId, title, projectId)
     await openConversation(conversation.id)
+  }
+
+  async function attachBookToDraft(bookId: string): Promise<void> {
+    const current = library.isDraft ? library.draft : library.startDraft()
+    if (!current) return
+    const token = ++attachToken
+    const draftId = current.id
+    const projectId = current.projectId
+    const text = current.text
+    const conversation = await library.createConversation(bookId, undefined, projectId)
+    if (token !== attachToken || library.draft?.id !== draftId) {
+      await library.removeConversation(conversation.id)
+      return
+    }
+    library.pendingComposerText = text
+    await openConversation(conversation.id)
+  }
+
+  async function selectBookForDraft(bookId: string): Promise<void> {
+    try {
+      await attachBookToDraft(bookId)
+    } catch (error) {
+      ui.toast((error as Error).message, 'error')
+    }
   }
 
   async function importPaths(paths: string[]): Promise<void> {
@@ -48,14 +94,28 @@ export function useConversationActions() {
       const fresh = result.results.length - duplicates
       if (fresh > 0) ui.toast(COPY.common.importResult(fresh), 'success')
       if (duplicates > 0) ui.toast(COPY.common.duplicate(duplicates), 'info')
-      const last = result.results[result.results.length - 1]
-      await openConversation(last.conversation.id)
     }
   }
 
   async function importViaDialog(): Promise<void> {
     const paths = await window.api.dialog.openBooks()
     await importPaths(paths)
+  }
+
+  async function importIntoTarget(paths: string[]): Promise<void> {
+    if (!paths.length) return
+    const result = await library.importPaths(paths)
+    for (const failure of result.failures) {
+      ui.toast(`${failure.message}`, 'error', 4200)
+    }
+    if (result.results.length === 0) return
+    const target = result.results[result.results.length - 1]
+    await selectBookForDraft(target.book.id)
+  }
+
+  async function importAndAttachDraft(): Promise<void> {
+    const paths = await window.api.dialog.openBooks()
+    await importIntoTarget(paths)
   }
 
   async function renameConversation(id: string, currentTitle: string): Promise<void> {
@@ -125,20 +185,14 @@ export function useConversationActions() {
   async function jumpToChapter(
     id: string,
     chapterIndex: number,
-    chapterTitle?: string
+    chapterTitle?: string,
+    charOffset = 0
   ): Promise<void> {
-    const ok = await ui.confirm({
-      title: COPY.dialogs.jumpTitle,
-      message: COPY.dialogs.jumpMessage,
-      confirmText: COPY.dialogs.jumpTitle
-    })
-    if (!ok) return
-    if (id === library.activeConversationId && chat.isBusy) await chat.stop()
-    const updated = await library.jumpToChapter(id, chapterIndex)
-    if (id === library.activeConversationId) {
-      await chat.load(updated)
+    if (id !== library.activeConversationId) {
+      await openConversation(id)
     }
-    ui.toast(`已跳转到「${chapterTitle ?? updated.title}」`, 'success')
+    const title = chapterTitle?.trim() || '目标章节'
+    await chat.jumpToChapter({ chapterIndex, charOffset, title })
   }
 
   function openLatestForBook(bookId: string): Promise<void> | void {
@@ -169,8 +223,26 @@ export function useConversationActions() {
   }
 
   async function moveToProject(conv: Conversation, projectId: string | null): Promise<void> {
-    await library.moveConversationToProject(conv.id, projectId)
-    ui.toast(projectId ? '已移动到项目' : COPY.dialogs.moveProjectOut, 'success')
+    const target = projectId || null
+    if (conv.projectId === target) return
+    const updated = await library.moveConversationToProject(conv.id, target)
+    if (updated.id === library.activeConversationId) {
+      library.setContextProject(updated.projectId)
+    }
+    const name = target ? library.projects.find((p) => p.id === target)?.name : ''
+    ui.toast(
+      target ? COPY.sidebar.movedToProject(name || '') : COPY.sidebar.movedOutProject,
+      'success'
+    )
+  }
+
+  async function dropConversationToProject(
+    conversationId: string,
+    projectId: string | null
+  ): Promise<void> {
+    const conv = library.conversations.find((c) => c.id === conversationId)
+    if (!conv) return
+    await moveToProject(conv, projectId)
   }
 
   async function createProject(): Promise<Project | null> {
@@ -231,9 +303,13 @@ export function useConversationActions() {
   return {
     openConversation,
     openHome,
+    startDraft,
     newConversation,
+    attachBookToDraft,
+    selectBookForDraft,
     importPaths,
     importViaDialog,
+    importAndAttachDraft,
     renameConversation,
     deleteConversation,
     clearHistory,
@@ -243,6 +319,7 @@ export function useConversationActions() {
     togglePin,
     toggleArchive,
     moveToProject,
+    dropConversationToProject,
     createProject,
     createProjectAndMove,
     renameProject,

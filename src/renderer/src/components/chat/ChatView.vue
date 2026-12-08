@@ -9,6 +9,7 @@ import { useUiStore } from '../../stores/ui'
 import { useConversationActions } from '../../composables/useConversationActions'
 import { COPY } from '@shared/copy'
 import type { ChatMessage } from '@shared/types'
+import type { MenuItem } from '../../stores/ui'
 
 const library = useLibraryStore()
 const chat = useChatStore()
@@ -25,6 +26,34 @@ const resizeObserver = new ResizeObserver(() => {
 })
 
 const hasConversation = computed(() => !!library.activeConversation)
+
+function draftPickBook(event: MouseEvent): void {
+  if (library.books.length === 0) {
+    void actions.importAndAttachDraft()
+    return
+  }
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const items: MenuItem[] = [{ section: COPY.chat.draftPickBook }]
+  for (const book of library.books) {
+    items.push({
+      label: book.title,
+      icon: book.format === 'epub' ? 'bookOpen' : 'fileText',
+      hint: book.format.toUpperCase(),
+      action: () => {
+        void actions.selectBookForDraft(book.id)
+      }
+    })
+  }
+  items.push({ divider: true })
+  items.push({
+    label: COPY.chat.draftImportBook,
+    icon: 'filePlus',
+    action: () => {
+      void actions.importAndAttachDraft()
+    }
+  })
+  ui.openMenu(rect.left, rect.bottom + 6, items)
+}
 
 const showStart = computed(
   () =>
@@ -114,25 +143,10 @@ function handleScroll(): void {
   if (!programmatic && top < lastTop - 2) follow.value = false
   if (near) follow.value = true
   lastTop = top
-  if (top < 160 && chat.hasMore && !chat.loadingHistory) {
-    void loadOlderAnchored()
-  }
 }
 
 function handleWheel(event: WheelEvent): void {
   if (event.deltaY < 0) follow.value = false
-}
-
-async function loadOlderAnchored(): Promise<void> {
-  const el = scroller.value
-  if (!el || chat.loadingHistory || !chat.hasMore) return
-  const prevHeight = el.scrollHeight
-  const prevTop = el.scrollTop
-  const added = await chat.loadOlder()
-  if (!added) return
-  await nextTick()
-  el.scrollTop = el.scrollHeight - prevHeight + prevTop
-  lastTop = el.scrollTop
 }
 
 function jumpToBottom(): void {
@@ -221,7 +235,30 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="chat-view">
-    <div v-if="!hasConversation" class="empty-wrap">
+    <div v-if="library.isDraft" class="empty-wrap">
+      <div class="draft-state">
+        <div class="conv-start-mark">
+          <AppIcon name="pencil" :size="22" />
+        </div>
+        <h2 class="conv-start-title">{{ COPY.chat.draftTitle }}</h2>
+        <p class="conv-start-sub">{{ COPY.chat.draftSub }}</p>
+        <div class="draft-actions">
+          <button class="btn primary" @click="draftPickBook">
+            <AppIcon name="bookOpen" :size="16" />
+            {{ COPY.chat.draftPickBook }}
+          </button>
+          <button class="btn" @click="actions.importAndAttachDraft()">
+            <AppIcon name="filePlus" :size="15" />
+            {{ COPY.chat.draftImportBook }}
+          </button>
+        </div>
+        <p v-if="library.currentProject" class="draft-project">
+          {{ COPY.chat.draftProjectHint }} · {{ library.currentProject.name }}
+        </p>
+      </div>
+    </div>
+
+    <div v-else-if="!hasConversation" class="empty-wrap">
       <EmptyState />
     </div>
 
@@ -242,12 +279,6 @@ onBeforeUnmount(() => {
         @wheel="handleWheel"
       >
         <div class="thread">
-          <div v-if="chat.hasMore" class="load-more">
-            <button class="load-btn" :disabled="chat.loadingHistory" @click="loadOlderAnchored">
-              {{ chat.loadingHistory ? COPY.chat.loading : COPY.chat.loadOlder }}
-            </button>
-          </div>
-
           <template v-for="row in rows" :key="row.key">
             <div v-if="row.type === 'divider'" class="time-divider">
               <span>{{ row.label }}</span>
@@ -319,6 +350,26 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+.draft-state {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0 32px 6vh;
+  text-align: center;
+}
+.draft-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 20px;
+}
+.draft-project {
+  margin: 16px 0 0;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
 }
 .stage {
   position: relative;
