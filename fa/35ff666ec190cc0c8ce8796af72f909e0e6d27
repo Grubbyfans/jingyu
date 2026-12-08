@@ -1,0 +1,29 @@
+src/main/database/repo.ts
+  s_ced615a483d2aa::t_d86bc8188ead27 508-514
+src/main/env.d.ts
+  s_ced615a483d2aa::t_05ad25f944133d 1
+src/main/parsers/importWorker.ts
+  s_ced615a483d2aa::t_ed1b280872c4e3 1-53
+src/main/services/library.ts
+  s_ced615a483d2aa::t_c9f444ccbac6c7 2-3,14,18,31-82,96-99,101-102,109-110,114,118,153,221
+src/main/window/index.ts
+  s_ced615a483d2aa::t_dc23853283cc0b 62
+src/renderer/index.html
+  s_ced615a483d2aa::t_91ef977bf93b5e 5-8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fa35ff666ec190cc0c8ce8796af72f909e0e6d27",
+  "prompts": {},
+  "sessions": {
+    "s_ced615a483d2aa": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a253a5-a72c-7490-bb69-372a01e019e0",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "周康 <1412873631@qq.com>"
+    }
+  }
+}
