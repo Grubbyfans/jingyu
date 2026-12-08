@@ -1,0 +1,43 @@
+README.md
+  s_45ee401c5f7575::t_6fe53a7871cbcb 21-26,63,66,106,115,172,174,181,234,238-240,246,248,265-266
+scripts/e2e.cjs
+  s_ced615a483d2aa::t_2e647690232f34 579-665
+scripts/selftest.ts
+  s_45ee401c5f7575::t_701888d3c686ab 4,39-125,279-280
+src/preload/index.ts
+  s_ced615a483d2aa::t_3fb5ca79a82496 72-77
+src/renderer/src/App.vue
+  s_ced615a483d2aa::t_6c7b4e80dfa618 6,14,23,87-90,238-240
+src/renderer/src/components/reading/ReadingView.vue
+  s_ced615a483d2aa::t_a7e6244399915f 1-360
+src/renderer/src/components/shell/TopBar.vue
+  s_ced615a483d2aa::t_d1061fb1e9934e 6,15,36-48,103-113,172-183
+src/renderer/src/composables/useConversationActions.ts
+  s_ced615a483d2aa::t_c3c54c3eb96d9d 3,15,19-22,26,41,53
+src/renderer/src/stores/reading.ts
+  s_ced615a483d2aa::t_564744f8a98db0 1-216
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7a89faf6da0338f28e6f3280aee86406cefefd07",
+  "prompts": {},
+  "sessions": {
+    "s_45ee401c5f7575": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25440-01ed-78e2-a2eb-6f295be12e21",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "周康 <1412873631@qq.com>"
+    },
+    "s_ced615a483d2aa": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a253a5-a72c-7490-bb69-372a01e019e0",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "周康 <1412873631@qq.com>"
+    }
+  }
+}
