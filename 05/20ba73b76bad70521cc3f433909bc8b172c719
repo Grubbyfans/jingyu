@@ -1,0 +1,23 @@
+src/main/database/repo.ts
+  s_ced615a483d2aa::t_fc7c819c5130d4 20,1003-1004,1007,1011-1015
+src/shared/constants.ts
+  s_ced615a483d2aa::t_d7999bf1a6fdb2 60-62,86,98-99
+src/shared/types.ts
+  s_ced615a483d2aa::t_47003283a59828 145-146
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0520ba73b76bad70521cc3f433909bc8b172c719",
+  "prompts": {},
+  "sessions": {
+    "s_ced615a483d2aa": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a253a5-a72c-7490-bb69-372a01e019e0",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "周康 <1412873631@qq.com>"
+    }
+  }
+}
