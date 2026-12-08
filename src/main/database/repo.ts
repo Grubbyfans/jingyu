@@ -17,6 +17,7 @@ import {
   DEFAULT_HISTORY_RETENTION,
   DEFAULT_SETTINGS,
   HISTORY_RETENTION_OPTIONS,
+  SETTINGS_VERSION,
   normalizeAppDisplayName
 } from '@shared/constants'
 import { isTocPageTitle } from '@shared/toc'
@@ -999,12 +1000,19 @@ export function readSettings(): Settings {
   if (!row) return { ...DEFAULT_SETTINGS }
   try {
     const parsed = JSON.parse(row.value) as Partial<Settings>
-    return {
+    const storedVersion = typeof parsed.settingsVersion === 'number' ? parsed.settingsVersion : 1
+    const next: Settings = {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      settingsVersion: SETTINGS_VERSION,
       appDisplayName: normalizeAppDisplayName(parsed.appDisplayName),
       historyRetentionTurns: normalizeRetention(parsed.historyRetentionTurns)
     }
+    // 旧版本默认固定为“标准”，升级后迁移到“自动适应”；显式选择过的档位保持不变
+    if (storedVersion < 2 && (!parsed.contentWidth || parsed.contentWidth === 'standard')) {
+      next.contentWidth = 'auto'
+    }
+    return next
   } catch {
     return { ...DEFAULT_SETTINGS }
   }

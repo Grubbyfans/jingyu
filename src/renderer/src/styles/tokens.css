@@ -7,8 +7,8 @@
   --rail-width: 56px;
   --panel-width: 256px;
   --titlebar-height: 52px;
-  --content-max: 780px;
-  --composer-max: 788px;
+  --content-max: min(92%, 1120px);
+  --composer-max: min(92%, 1128px);
   --content-padding-x: 32px;
 
   /* Spacing */

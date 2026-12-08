@@ -142,6 +142,8 @@ export interface Settings {
   collapsedProjects: string[]
   /** 每个聊天保留的最近完整轮数 */
   historyRetentionTurns: number
+  /** 配置结构版本，用于一次性迁移 */
+  settingsVersion: number
 }
 
 export type SettingsPatch = Partial<Settings>

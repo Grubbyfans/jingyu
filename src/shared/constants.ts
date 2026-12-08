@@ -57,6 +57,9 @@ export const CONTENT_WIDTHS: ContentWidthOption[] = [
   { key: 'auto', label: '自动适应', px: null }
 ]
 
+/** 2: 默认正文宽度由固定的“标准”改为“自动适应”，旧配置在读取时迁移 */
+export const SETTINGS_VERSION = 2
+
 export const TXT_ENCODINGS = [
   { key: 'utf8', label: 'UTF-8' },
   { key: 'utf8-bom', label: 'UTF-8 BOM' },
@@ -80,7 +83,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultPrompt: '继续',
   fontSize: 15,
   lineHeight: 1.75,
-  contentWidth: 'standard',
+  contentWidth: 'auto',
   defaultConversationTitle: '新会话',
   sidebarCollapsed: false,
   sidebarWidth: 256,
@@ -92,7 +95,8 @@ export const DEFAULT_SETTINGS: Settings = {
   projectsOpen: true,
   recentOpen: true,
   archivedOpen: false,
-  collapsedProjects: []
+  collapsedProjects: [],
+  settingsVersion: SETTINGS_VERSION
 }
 
 export const MAX_IMPORT_FILE_MB = 200

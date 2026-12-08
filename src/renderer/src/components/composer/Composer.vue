@@ -717,11 +717,12 @@ onBeforeUnmount(() => {
 <style scoped>
 .composer-wrap {
   flex: none;
-  padding: 6px var(--content-padding-x) 18px;
+  padding: 6px 0 18px;
   background: var(--bg-main);
 }
 .composer-shell {
   position: relative;
+  width: 92%;
   max-width: var(--composer-max);
   margin: 0 auto;
 }
@@ -733,8 +734,6 @@ onBeforeUnmount(() => {
   z-index: var(--z-menu);
 }
 .composer {
-  max-width: var(--composer-max);
-  margin: 0 auto;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-2xl);
