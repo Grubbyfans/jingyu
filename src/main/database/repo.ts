@@ -505,6 +505,13 @@ export function listConversations(): Conversation[] {
   return rows.map(mapConversation)
 }
 
+export function listConversationsByBook(bookId: string): Conversation[] {
+  const rows = getDb()
+    .prepare(`${CONVERSATION_SELECT} WHERE cv.book_id = ? ORDER BY cv.updated_at DESC`)
+    .all(bookId) as ConversationRow[]
+  return rows.map(mapConversation)
+}
+
 export function getConversation(id: string): Conversation {
   const row = getDb()
     .prepare(`${CONVERSATION_SELECT} WHERE cv.id = ?`)

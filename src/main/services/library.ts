@@ -1,6 +1,6 @@
 import { app } from 'electron'
-import { createHash } from 'crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'fs'
+import { copyFile } from 'node:fs/promises'
 import { basename, extname, join } from 'path'
 import type {
   Book,
@@ -11,10 +11,11 @@ import type {
   ReparseResult,
   TocEntry
 } from '@shared/types'
+import type { ParsedBook } from '../parsers/types'
 import { MAX_IMPORT_FILE_MB } from '@shared/constants'
 import { isTocPageTitle } from '@shared/toc'
-import { parseBookFile } from '../parsers'
 import { parseTxt } from '../parsers/txt'
+import createImportWorker from '../parsers/importWorker?nodeWorker'
 import * as repo from '../database/repo'
 
 export function booksDir(): string {
@@ -25,6 +26,58 @@ export function booksDir(): string {
 
 function fallbackTitle(filePath: string): string {
   return basename(filePath, extname(filePath)).trim() || '未命名书籍'
+}
+
+type WorkerMessage =
+  | { type: 'hashed'; hash: string }
+  | { type: 'parsed'; hash: string; parsed: ParsedBook }
+  | { type: 'error'; message: string }
+
+interface ImportParseOutcome {
+  hash: string
+  duplicate: Book | null
+  parsed: ParsedBook | null
+}
+
+/**
+ * 在 worker 线程中读文件、计算哈希并解析，避免阻塞主进程。
+ * 先拿到哈希做重复检测，只有非重复文档才让 worker 继续解析，
+ * 避免重复导入大文件时白白解析整本书。
+ */
+function parseBookInWorker(filePath: string, fallback: string): Promise<ImportParseOutcome> {
+  return new Promise((resolve, reject) => {
+    const worker = createImportWorker({ workerData: { filePath, fallbackTitle: fallback } })
+    let settled = false
+
+    const settle = (fn: () => void): void => {
+      if (settled) return
+      settled = true
+      void worker.terminate()
+      fn()
+    }
+
+    worker.on('message', (message: WorkerMessage) => {
+      if (message.type === 'hashed') {
+        const existing = repo.getBookByHash(message.hash)
+        if (existing) {
+          settle(() => resolve({ hash: message.hash, duplicate: existing, parsed: null }))
+          return
+        }
+        worker.postMessage({ type: 'parse' })
+      } else if (message.type === 'parsed') {
+        settle(() => resolve({ hash: message.hash, duplicate: null, parsed: message.parsed }))
+      } else if (message.type === 'error') {
+        settle(() => reject(new Error(message.message)))
+      }
+    })
+    worker.on('error', (error) => settle(() => reject(error)))
+    worker.on('exit', (code) => {
+      if (!settled) {
+        settled = true
+        reject(new Error(`解析进程异常退出（代码 ${code}）`))
+      }
+    })
+  })
 }
 
 export async function importOne(filePath: string): Promise<ImportResult> {
@@ -40,36 +93,29 @@ export async function importOne(filePath: string): Promise<ImportResult> {
     throw new Error(`文件过大（超过 ${MAX_IMPORT_FILE_MB} MB）`)
   }
 
-  const buffer = readFileSync(filePath)
-  const hash = createHash('sha256').update(buffer).digest('hex')
-
-  const existing = repo.getBookByHash(hash)
-  if (existing) {
-    return { book: existing, duplicate: true }
+  const fallback = fallbackTitle(filePath)
+  const outcome = await parseBookInWorker(filePath, fallback)
+  if (outcome.duplicate) {
+    return { book: outcome.duplicate, duplicate: true }
   }
-
-  let parsed
-  try {
-    parsed = await parseBookFile(filePath, buffer, fallbackTitle(filePath))
-  } catch (error) {
-    throw new Error(`解析失败：${(error as Error).message}`)
-  }
+  const parsed = outcome.parsed
+  if (!parsed) throw new Error('解析失败：未返回解析结果')
 
   const totalChars = parsed.chapters.reduce((sum, c) => sum + c.content.trim().length, 0)
   if (parsed.chapters.length === 0 || totalChars === 0) {
     throw new Error('空白书籍：未解析到任何正文内容')
   }
 
-  const dest = join(booksDir(), `${hash}${ext}`)
-  if (!existsSync(dest)) copyFileSync(filePath, dest)
+  const dest = join(booksDir(), `${outcome.hash}${ext}`)
+  if (!existsSync(dest)) await copyFile(filePath, dest)
 
   const book = repo.insertBookWithChapters(
     {
-      title: parsed.title || fallbackTitle(filePath),
+      title: parsed.title || fallback,
       author: parsed.author,
       format: parsed.format,
       filePath: dest,
-      fileHash: hash,
+      fileHash: outcome.hash,
       encoding: parsed.encoding,
       originalFilename: basename(filePath),
       fileSize: stat.size
@@ -104,7 +150,7 @@ export function getBookDetail(bookId: string): BookDetail {
   return {
     ...book,
     chapters: repo.getChapterMetas(bookId),
-    conversations: repo.listConversations().filter((c) => c.bookId === bookId)
+    conversations: repo.listConversationsByBook(bookId)
   }
 }
 
@@ -172,7 +218,7 @@ export function reparseEncoding(bookId: string, encoding: string): ReparseResult
 export function deleteBook(bookId: string): DeleteBookResult {
   const book = repo.getBook(bookId)
   if (!book) throw new Error('书籍不存在')
-  const references = repo.listConversations().filter((item) => item.bookId === bookId)
+  const references = repo.listConversationsByBook(bookId)
   if (references.length > 0) {
     const lines = references.slice(0, 20).map((item) => `· ${item.title}`).join('\n')
     throw new Error(
