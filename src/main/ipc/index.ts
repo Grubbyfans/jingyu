@@ -1,5 +1,5 @@
 import { app, dialog, ipcMain, shell } from 'electron'
-import type { CommitParams, JumpParams, SettingsPatch } from '@shared/types'
+import type { CommitParams, JumpParams, ReaderDirection, SettingsPatch } from '@shared/types'
 import { APP_VERSION, normalizeAppDisplayName } from '@shared/constants'
 import { COPY } from '@shared/copy'
 import { backupDatabase } from '../database/db'
@@ -31,9 +31,10 @@ export function registerIpc(): void {
       buttonLabel: COPY.composer.attach,
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'EPUB / TXT', extensions: ['epub', 'txt'] },
+        { name: '电子书 (EPUB / TXT / MOBI / AZW3)', extensions: ['epub', 'txt', 'mobi', 'azw3'] },
         { name: 'EPUB', extensions: ['epub'] },
-        { name: 'TXT', extensions: ['txt'] }
+        { name: 'TXT', extensions: ['txt'] },
+        { name: 'MOBI / AZW3', extensions: ['mobi', 'azw3'] }
       ]
     })
     return result.canceled ? [] : result.filePaths
@@ -140,6 +141,17 @@ export function registerIpc(): void {
   )
   ipcMain.handle('chat:removeTurn', (_e, conversationId: string, turnId: string) =>
     repo.removeTurn(conversationId, turnId)
+  )
+
+  ipcMain.handle(
+    'reader:chapter',
+    (_e, conversationId: string, chapterIndex: number, direction: ReaderDirection) =>
+      reader.getChapterForReading(conversationId, chapterIndex, direction)
+  )
+  ipcMain.handle(
+    'reader:saveProgress',
+    (_e, conversationId: string, chapterIndex: number, charOffset: number) =>
+      reader.saveProgress(conversationId, chapterIndex, charOffset)
   )
 
   ipcMain.handle('settings:get', () => repo.readSettings())

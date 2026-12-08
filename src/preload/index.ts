@@ -69,6 +69,12 @@ const api: JingyuApi = {
     removeTurn: (conversationId, turnId) =>
       ipcRenderer.invoke('chat:removeTurn', conversationId, turnId)
   },
+  reader: {
+    chapter: (conversationId, chapterIndex, direction) =>
+      ipcRenderer.invoke('reader:chapter', conversationId, chapterIndex, direction),
+    saveProgress: (conversationId, chapterIndex, charOffset) =>
+      ipcRenderer.invoke('reader:saveProgress', conversationId, chapterIndex, charOffset)
+  },
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),
     update: (patch: SettingsPatch) => ipcRenderer.invoke('settings:update', patch),

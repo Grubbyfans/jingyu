@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Sidebar from './components/sidebar/Sidebar.vue'
 import TopBar from './components/shell/TopBar.vue'
 import ChatView from './components/chat/ChatView.vue'
+import ReadingView from './components/reading/ReadingView.vue'
 import Composer from './components/composer/Composer.vue'
 import SettingsModal from './components/settings/SettingsModal.vue'
 import AppIcon from './components/common/AppIcon.vue'
@@ -10,6 +11,7 @@ import BrandMark from './components/common/BrandMark.vue'
 import { useSettingsStore } from './stores/settings'
 import { useLibraryStore } from './stores/library'
 import { useChatStore } from './stores/chat'
+import { useReadingStore } from './stores/reading'
 import { useUiStore } from './stores/ui'
 import { useConversationActions } from './composables/useConversationActions'
 import { COPY } from '@shared/copy'
@@ -18,6 +20,7 @@ import type { MenuItem } from './stores/ui'
 const settings = useSettingsStore()
 const library = useLibraryStore()
 const chat = useChatStore()
+const reading = useReadingStore()
 const ui = useUiStore()
 const actions = useConversationActions()
 
@@ -79,6 +82,10 @@ function onKeydown(event: KeyboardEvent): void {
     }
     if (ui.settingsOpen) {
       ui.closeSettings()
+      return
+    }
+    if (reading.open) {
+      void reading.leave()
       return
     }
     if (chat.status !== 'idle') {
@@ -228,8 +235,9 @@ onUnmounted(() => {
     <Sidebar />
     <section class="main">
       <TopBar />
-      <ChatView />
-      <Composer />
+      <ReadingView v-if="reading.open" />
+      <ChatView v-else />
+      <Composer :reading="reading.open" />
     </section>
 
     <SettingsModal v-if="ui.settingsOpen" />

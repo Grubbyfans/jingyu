@@ -229,7 +229,7 @@ function virtualTitle(index: number, total: number, fallbackTitle: string): stri
 
 /* --------------------------- 组装书籍 --------------------------- */
 
-function buildBook(
+export function buildTextChapters(
   raw: string,
   fallbackTitle: string
 ): { chapters: ParsedChapter[]; toc: ParsedTocEntry[] } {
@@ -302,7 +302,7 @@ function buildBook(
 
 export function parseTxt(buf: Buffer, fallbackTitle: string, encoding?: string): ParsedBook {
   const { text, encoding: usedEncoding } = decodeTxt(buf, encoding)
-  const { chapters, toc } = buildBook(text, fallbackTitle)
+  const { chapters, toc } = buildTextChapters(text, fallbackTitle)
   return {
     title: fallbackTitle,
     author: null,

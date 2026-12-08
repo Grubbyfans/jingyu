@@ -1,5 +1,6 @@
 import { useLibraryStore } from '../stores/library'
 import { useChatStore } from '../stores/chat'
+import { useReadingStore } from '../stores/reading'
 import { useSettingsStore } from '../stores/settings'
 import { useUiStore } from '../stores/ui'
 import { COPY } from '@shared/copy'
@@ -11,12 +12,18 @@ let attachToken = 0
 export function useConversationActions() {
   const library = useLibraryStore()
   const chat = useChatStore()
+  const reading = useReadingStore()
   const settings = useSettingsStore()
   const ui = useUiStore()
+
+  async function closeReading(): Promise<void> {
+    if (reading.open) await reading.leave()
+  }
 
   async function openConversation(id: string): Promise<void> {
     const token = ++switchToken
     if (chat.isBusy) await chat.stop()
+    await closeReading()
     if (token !== switchToken) return
     const conversation = await window.api.conversations.get(id)
     if (token !== switchToken) return
@@ -31,6 +38,7 @@ export function useConversationActions() {
     switchToken++
     attachToken++
     if (chat.isBusy) await chat.stop()
+    await closeReading()
     library.setActive(null)
     library.clearDraft()
     library.setContextProject(null)
@@ -42,6 +50,7 @@ export function useConversationActions() {
     switchToken++
     attachToken++
     if (chat.isBusy) await chat.stop()
+    await closeReading()
     const projectId = library.currentProject?.id ?? null
     library.startDraft(projectId)
     library.setContextProject(projectId)

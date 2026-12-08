@@ -20,6 +20,8 @@ const toc = useTocStore()
 const ui = useUiStore()
 const actions = useConversationActions()
 
+const props = defineProps<{ reading?: boolean }>()
+
 const draft = ref('')
 const drafts = reactive<Record<string, string>>({})
 const textarea = ref<HTMLTextAreaElement>()
@@ -53,7 +55,9 @@ const isDraft = computed(() => library.isDraft)
 const canAct = computed(() => !!conv.value)
 const bookEnd = computed(() => chat.bookEnd && canAct.value)
 const currentProject = computed(() => library.currentProject)
-const placeholder = COPY.composer.placeholder
+const placeholder = computed(() =>
+  props.reading ? COPY.reading.composerPlaceholder : COPY.composer.placeholder
+)
 
 const sendTip = computed(() => {
   if (isDraft.value) return COPY.composer.draftSendHint
@@ -88,6 +92,7 @@ function handleInput(): void {
 }
 
 async function submit(allowEmpty: boolean): Promise<void> {
+  if (props.reading) return
   if (chat.status !== 'idle') return
   if (isDraft.value) {
     ui.toast(COPY.composer.draftSendHint)
@@ -146,7 +151,7 @@ function docMenu(event: MouseEvent): void {
     for (const book of library.books) {
       pick.push({
         label: book.title,
-        icon: book.format === 'epub' ? 'bookOpen' : 'fileText',
+        icon: book.format !== 'txt' ? 'bookOpen' : 'fileText',
         hint: book.format.toUpperCase(),
         action: () => {
           void actions.selectBookForDraft(book.id)
@@ -444,6 +449,7 @@ function moreMenu(event: MouseEvent): void {
 }
 
 async function onKeydown(event: KeyboardEvent): Promise<void> {
+  if (props.reading) return
   if (event.isComposing || composing.value) return
   if (event.key === 'Enter') {
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey) {
@@ -466,12 +472,23 @@ async function onKeydown(event: KeyboardEvent): Promise<void> {
 }
 
 function onButton(): void {
+  if (props.reading) return
   if (busy.value) {
     void stop()
   } else {
     void submit(false)
   }
 }
+
+watch(
+  () => props.reading,
+  (value) => {
+    if (value) {
+      closeToc()
+      closeOutputPanel()
+    }
+  }
+)
 
 watch(
   () => library.activeConversationId,
@@ -552,6 +569,7 @@ onBeforeUnmount(() => {
         rows="1"
         spellcheck="false"
         :placeholder="placeholder"
+        :disabled="reading"
         @input="handleInput"
         @keydown="onKeydown"
         @compositionstart="composing = true"
@@ -571,7 +589,7 @@ onBeforeUnmount(() => {
           ref="tocBtn"
           class="round-btn"
           :class="{ on: tocOpen }"
-          :disabled="!canAct"
+          :disabled="!canAct || reading"
           :aria-label="COPY.toc.button"
           :aria-expanded="tocOpen"
           v-tip="COPY.toc.button"
@@ -597,11 +615,11 @@ onBeforeUnmount(() => {
 
         <button
           class="send-btn"
-          :class="{ stop: busy, disabled: !busy && (!canAct || bookEnd) }"
+          :class="{ stop: busy, disabled: reading || (!busy && (!canAct || bookEnd)) }"
           :aria-label="busy ? COPY.composer.stop : COPY.composer.send"
           :title="busy ? COPY.composer.stop : sendTip"
           v-tip="busy ? COPY.composer.stopTip : sendTip"
-          :disabled="!busy && (!canAct || bookEnd)"
+          :disabled="reading || (!busy && (!canAct || bookEnd))"
           data-send
           @click="onButton"
         >
@@ -826,6 +844,10 @@ onBeforeUnmount(() => {
 }
 .composer-input::placeholder {
   color: var(--text-quaternary);
+}
+.composer-input:disabled {
+  color: var(--text-tertiary);
+  cursor: default;
 }
 .composer-input:focus-visible {
   box-shadow: none;

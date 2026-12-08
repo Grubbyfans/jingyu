@@ -20,7 +20,8 @@
     "dist:mac": "electron-vite build && electron-builder --mac",
     "dist:win": "electron-vite build && electron-builder --win",
     "dist:dir": "electron-vite build && electron-builder --dir",
-    "e2e": "electron-vite build && electron scripts/e2e.cjs"
+    "e2e": "electron-vite build && electron scripts/e2e.cjs",
+    "e2e:mobi": "electron-vite build && electron scripts/e2e-mobi.cjs"
   },
   "dependencies": {
     "better-sqlite3": "^11.7.0",

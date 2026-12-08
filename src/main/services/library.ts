@@ -39,6 +39,8 @@ interface ImportParseOutcome {
   parsed: ParsedBook | null
 }
 
+const PARSE_TIMEOUT_MS = 180_000
+
 /**
  * 在 worker 线程中读文件、计算哈希并解析，避免阻塞主进程。
  * 先拿到哈希做重复检测，只有非重复文档才让 worker 继续解析，
@@ -48,13 +50,20 @@ function parseBookInWorker(filePath: string, fallback: string): Promise<ImportPa
   return new Promise((resolve, reject) => {
     const worker = createImportWorker({ workerData: { filePath, fallbackTitle: fallback } })
     let settled = false
+    let timer: NodeJS.Timeout | null = null
 
     const settle = (fn: () => void): void => {
       if (settled) return
       settled = true
+      if (timer) clearTimeout(timer)
       void worker.terminate()
       fn()
     }
+
+    timer = setTimeout(
+      () => settle(() => reject(new Error('解析超时，文件可能过大或结构异常'))),
+      PARSE_TIMEOUT_MS
+    )
 
     worker.on('message', (message: WorkerMessage) => {
       if (message.type === 'hashed') {
@@ -82,8 +91,8 @@ function parseBookInWorker(filePath: string, fallback: string): Promise<ImportPa
 
 export async function importOne(filePath: string): Promise<ImportResult> {
   const ext = extname(filePath).toLowerCase()
-  if (ext !== '.epub' && ext !== '.txt') {
-    throw new Error('仅支持 EPUB 和 TXT 格式')
+  if (ext !== '.epub' && ext !== '.txt' && ext !== '.mobi' && ext !== '.azw3') {
+    throw new Error('仅支持 EPUB、TXT、MOBI、AZW3 格式')
   }
   if (!existsSync(filePath)) throw new Error('文件不存在或已被移动')
   const stat = statSync(filePath)
@@ -159,7 +168,7 @@ const SENTENCE_MARK = /[。！？；，、…]/
 function legacyTocTitleValid(format: Book['format'], title: string): boolean {
   const value = title.trim()
   if (!value) return false
-  if (format === 'epub') return !isTocPageTitle(value)
+  if (format !== 'txt') return !isTocPageTitle(value)
   return value.length <= 60 && !SENTENCE_MARK.test(value)
 }
 

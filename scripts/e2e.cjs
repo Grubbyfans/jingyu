@@ -576,6 +576,93 @@ async function main(win) {
     JSON.stringify(lastAssistant ? lastAssistant.content.slice(0, 20) : null)
   )
 
+  // Immersive reading: paragraph progress, continuous scroll, no messages
+  await js(
+    win,
+    `window.api.settings.update({ lastConversationId: ${JSON.stringify(zheConv.id)}, theme: 'light' })`
+  )
+  await win.webContents.reload()
+  await waitFor(win, '!!document.querySelector(".composer-input")', 20000, 'reading reload')
+  await waitFor(
+    win,
+    `document.querySelector('.ctx-doc-name') && document.querySelector('.ctx-doc-name').textContent.includes('遮天')`,
+    20000,
+    'reading active book'
+  )
+  await sleep(400)
+  const beforeReading = await conversation(win, zheConv.id)
+  const beforeHistory = await history(win, zheConv.id)
+  await js(win, `document.querySelector('[data-reading-toggle]').click()`)
+  await waitFor(win, '!!document.querySelector("[data-reading-view]")', 8000, 'reading view mounts')
+  const readingState = await waitFor(
+    win,
+    `(()=>{
+      const paras = document.querySelectorAll('.rd-para');
+      if (!paras.length) return null;
+      return {
+        paras: paras.length,
+        chapters: document.querySelectorAll('.rd-chapter').length,
+        inputDisabled: document.querySelector('.composer-input').disabled,
+        sendDisabled: document.querySelector('[data-send]').disabled
+      };
+    })()`,
+    15000,
+    'reading content'
+  )
+  check('reading renders paragraphs', readingState.paras > 0 && readingState.chapters > 0, JSON.stringify(readingState))
+  check(
+    'reading keeps composer visible but disabled',
+    readingState.inputDisabled && readingState.sendDisabled,
+    JSON.stringify(readingState)
+  )
+  await sleep(300)
+  const initialVisible = await js(
+    win,
+    `(()=>{
+      const off = ${JSON.stringify(beforeReading.charOffset)};
+      const ch = ${JSON.stringify(beforeReading.chapterIndex)};
+      let best = null;
+      document.querySelectorAll('.rd-para').forEach((p) => {
+        const c = Number(p.dataset.chapter);
+        const o = Number(p.dataset.off);
+        if (c === ch && o <= off && (!best || o > best.o)) best = { el: p, o };
+      });
+      if (!best) return null;
+      const r = best.el.getBoundingClientRect();
+      const s = document.querySelector('[data-reading-scroller]').getBoundingClientRect();
+      return { top: Math.round(r.top - s.top), off: best.o };
+    })()`
+  )
+  check('reading opens at saved paragraph', !!initialVisible && initialVisible.top <= 160, JSON.stringify(initialVisible))
+  await shot(win, 'reading-light')
+  await js(
+    win,
+    `(()=>{const s=document.querySelector('[data-reading-scroller]'); s.scrollTop=s.scrollHeight; return s.scrollTop})()`
+  )
+  await sleep(1800)
+  const afterReading = await conversation(win, zheConv.id)
+  check(
+    'reading scroll advances paragraph progress',
+    afterReading.chapterIndex > beforeReading.chapterIndex ||
+      afterReading.charOffset > beforeReading.charOffset,
+    `${beforeReading.chapterIndex}/${beforeReading.charOffset} -> ${afterReading.chapterIndex}/${afterReading.charOffset}`
+  )
+  const afterHistory = await history(win, zheConv.id)
+  check(
+    'reading adds no messages',
+    afterHistory.messages.length === beforeHistory.messages.length,
+    `${beforeHistory.messages.length} -> ${afterHistory.messages.length}`
+  )
+  await js(win, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`)
+  await waitFor(
+    win,
+    `!document.querySelector('[data-reading-view]') && !!document.querySelector('.chat-view')`,
+    6000,
+    'escape leaves reading'
+  )
+  const reenabled = await js(win, `!document.querySelector('.composer-input').disabled`)
+  check('composer re-enabled after reading', reenabled, '')
+
   // Dark theme screenshot
   await js(win, `window.api.settings.update({ theme: 'dark' })`)
   await win.webContents.reload()

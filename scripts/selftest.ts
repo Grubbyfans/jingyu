@@ -1,6 +1,7 @@
 import fs from 'fs'
 import { parseTxt, detectEncoding, matchChapterHeading } from '../src/main/parsers/txt'
 import { parseEpub } from '../src/main/parsers/epub'
+import { parseMobi } from '../src/main/parsers/mobi'
 import { sliceChunk, computeChunkEnd } from '../src/shared/reader'
 import { findActiveTocIndex, matchesTocQuery } from '../src/shared/toc'
 
@@ -33,6 +34,93 @@ function testTxt(file: string, expectEncodingHint: string) {
   check('total chars > 800', total > 800, String(total))
   check('no file heading leakage', !book.chapters[0].content.startsWith('第一章'), JSON.stringify(book.chapters[0].content.slice(0, 20)))
   return book
+}
+
+function testMobiSamples() {
+  const dir = '/Users/zhou/book'
+  const samples = [
+    {
+      file: '唐诗三百首_顾青编注_zhelper-search.mobi',
+      format: 'mobi' as const,
+      author: '顾青编注',
+      minChapters: 100,
+      nested: true
+    },
+    {
+      file: '亵渎_烟雨江南.mobi',
+      format: 'mobi' as const,
+      author: '烟雨江南',
+      minChapters: 200,
+      nested: false
+    },
+    {
+      file: '万历十五年_黄仁宇_zhelper-search (1).azw3',
+      format: 'azw3' as const,
+      author: '黄仁宇',
+      minChapters: 10,
+      nested: false
+    },
+    {
+      file: '诛仙_萧鼎_zhelper-search.azw3',
+      format: 'azw3' as const,
+      author: '萧鼎',
+      minChapters: 100,
+      nested: false
+    }
+  ]
+  const available = samples.filter((sample) => fs.existsSync(dir + '/' + sample.file))
+  if (available.length === 0) {
+    console.log('MOBI / AZW3 (skipped: samples not found)')
+    return
+  }
+  for (const sample of available) {
+    console.log('MOBI / AZW3 ' + sample.file)
+    const buf = fs.readFileSync(dir + '/' + sample.file)
+    const started = Date.now()
+    const book = parseMobi(buf, 'fallback', sample.format)
+    const total = book.chapters.reduce((n, c) => n + c.content.length, 0)
+    check('title', !!book.title.trim(), book.title)
+    check('author', book.author === sample.author, String(book.author))
+    check(
+      `chapters >= ${sample.minChapters}`,
+      book.chapters.length >= sample.minChapters,
+      String(book.chapters.length)
+    )
+    check('has text', total > 1000, String(total))
+    check('toc not empty', book.toc.length > 0, String(book.toc.length))
+    const resolved = book.toc.filter((entry) => entry.chapterIndex != null)
+    check(
+      'toc mostly resolved',
+      resolved.length >= Math.ceil(book.toc.length * 0.9),
+      `${resolved.length}/${book.toc.length}`
+    )
+    const repl = book.chapters.reduce(
+      (n, c) => n + (c.content.match(/\uFFFD/g) || []).length,
+      0
+    )
+    check('no replacement chars', repl === 0, String(repl))
+    check(
+      'text has no html tags',
+      !book.chapters.some((c) => /<(p|div|span|a)[\s>]/i.test(c.content)),
+      ''
+    )
+    let empty = 0
+    const sampled = resolved.slice(0, 200)
+    for (const entry of sampled) {
+      const chapter = book.chapters[entry.chapterIndex as number]
+      if (!chapter || !chapter.content.slice(entry.charOffset, entry.charOffset + 8).trim()) empty++
+    }
+    check(
+      'jump targets have text',
+      empty <= Math.max(1, Math.floor(sampled.length * 0.02)),
+      `${empty}/${sampled.length}`
+    )
+    if (sample.nested) {
+      const maxLevel = Math.max(...book.toc.map((entry) => entry.level))
+      check('nested toc levels', maxLevel >= 2, String(maxLevel))
+    }
+    check('parse under 30s', Date.now() - started < 30000, `${Date.now() - started}ms`)
+  }
 }
 
 async function main() {
@@ -187,6 +275,8 @@ async function main() {
   }
   const off = 200
   check('deterministic', computeChunkEnd(text, off, 300) === computeChunkEnd(text, off, 300), '')
+
+  testMobiSamples()
 
   console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`)
   process.exit(failures === 0 ? 0 : 1)

@@ -1,0 +1,42 @@
+Third-party notice: foliate-js mobi.js
+======================================
+
+JingYu's MOBI / AZW3 parser (src/main/parsers/mobiCore.ts) is a Node.js port of
+the MOBI/PDB/PalmDOC/KF8/HUFF-CDIC logic from mobi.js in the foliate-js project.
+
+Source repository: https://github.com/johnfactotum/foliate-js
+Source file:       https://github.com/johnfactotum/foliate-js/blob/78914aef4466eb960965702401634c2cb348e9b1/mobi.js
+Pinned commit:     78914aef4466eb960965702401634c2cb348e9b1
+Source sha256:     016526df13a9f11ee6671a8c74346e1cf41fe6bdfe50165fdcbf744f015694f3
+
+Local modifications: reimplemented in TypeScript on top of Node.js Buffer,
+using cheerio for HTML handling and iconv-lite for character decoding.
+Parsing results are adapted to JingYu's ParsedBook structure (chapters plus a
+TOC tree mapped to chapterIndex/charOffset), the extraction logic from the
+EPUB/TXT parsers is reused, and the output is plain text only.
+
+The original file is licensed under the MIT License, reproduced below.
+
+----------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2022 John Factotum
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

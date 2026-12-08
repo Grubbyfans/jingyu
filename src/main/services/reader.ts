@@ -1,4 +1,11 @@
-import type { Chunk, CommitParams, CommitResult } from '@shared/types'
+import type {
+  Chunk,
+  CommitParams,
+  CommitResult,
+  Conversation,
+  ReaderChapter,
+  ReaderDirection
+} from '@shared/types'
 import { sliceChunk } from '@shared/reader'
 import { isTocPageTitle } from '@shared/toc'
 import * as repo from '../database/repo'
@@ -7,7 +14,7 @@ export function acquireChunk(conversationId: string): Chunk {
   const conversation = repo.getConversation(conversationId)
   const settings = repo.readSettings()
   const totalChapters = repo.getChapterCount(conversation.bookId)
-  const skipTocPages = conversation.bookFormat === 'epub'
+  const skipTocPages = conversation.bookFormat !== 'txt'
   let chapterIndex = conversation.chapterIndex
   let offset = conversation.charOffset
 
@@ -53,6 +60,43 @@ export function acquireChunk(conversationId: string): Chunk {
     bookEnd: true,
     totalChapters
   }
+}
+
+/**
+ * 沉浸阅读取章：从 chapterIndex 起按方向跳过空章节与 EPUB 目录页，
+ * 返回最近一段可连续阅读的正文。
+ */
+export function getChapterForReading(
+  conversationId: string,
+  chapterIndex: number,
+  direction: ReaderDirection
+): ReaderChapter | null {
+  const conversation = repo.getConversation(conversationId)
+  const totalChapters = repo.getChapterCount(conversation.bookId)
+  const skipTocPages = conversation.bookFormat !== 'txt'
+  const step = direction === 'backward' ? -1 : 1
+  let i = chapterIndex
+  while (i >= 0 && i < totalChapters) {
+    const chapter = repo.getChapter(conversation.bookId, i)
+    if (chapter && chapter.content.length > 0 && !(skipTocPages && isTocPageTitle(chapter.title))) {
+      return { index: i, title: chapter.title, content: chapter.content, totalChapters }
+    }
+    i += step
+  }
+  return null
+}
+
+/** 沉浸阅读保存进度：只推进阅读位置，不写消息（与聊天提交/跳转区分）。 */
+export function saveProgress(
+  conversationId: string,
+  chapterIndex: number,
+  charOffset: number
+): Conversation {
+  const conversation = repo.getConversation(conversationId)
+  const chapter = repo.getChapter(conversation.bookId, chapterIndex)
+  if (!chapter) throw new Error('章节不存在，无法保存阅读进度')
+  const offset = Math.max(0, Math.min(Math.round(charOffset), chapter.content.length))
+  return repo.updateConversationProgress(conversationId, chapterIndex, offset)
 }
 
 export function commitChunk(params: CommitParams): CommitResult {

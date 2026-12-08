@@ -58,7 +58,7 @@ export const COPY = {
     moveProjectDown: '下移项目',
     importFile: '添加文件',
     emptyTitle: '暂无本地文档',
-    emptyHint: '添加 EPUB 或 TXT 文件后即可开始阅读'
+    emptyHint: '添加 EPUB、TXT、MOBI 或 AZW3 文件后即可开始阅读'
   },
   composer: {
     placeholder: '随心输入',
@@ -105,6 +105,17 @@ export const COPY = {
       shortcuts: '快捷键',
       addFile: '添加文件'
     }
+  },
+  reading: {
+    enter: '沉浸阅读',
+    backToChat: '返回对话',
+    composerPlaceholder: '沉浸阅读中 · 滚动即可阅读',
+    loading: '正文加载中…',
+    loadPrev: '正在载入前文…',
+    loadNext: '正在载入后文…',
+    loadFailed: '正文加载失败',
+    empty: '本书暂无可阅读正文',
+    reachedEnd: '全文已读完'
   },
   toc: {
     button: '目录',
@@ -239,7 +250,7 @@ export const COPY = {
       title: '本地文档',
       count: (n: number) => `已导入 ${n} 个文档`,
       add: '添加文件',
-      empty: '还没有本地文档。支持 EPUB 与 TXT，也可以直接把文件拖入窗口。',
+      empty: '还没有本地文档。支持 EPUB、TXT、MOBI 与 AZW3，也可以直接把文件拖入窗口。',
       open: '打开会话',
       restart: '重置会话',
       chapters: '章节目录',
@@ -277,7 +288,7 @@ export const COPY = {
     },
     about: {
       title: '关于',
-      description: '完全本地运行的聊天式阅读器。把 EPUB 或 TXT 文档分段呈现到对话里，进度与消息保存在本地数据库。',
+      description: '完全本地运行的聊天式阅读器。把 EPUB、TXT、MOBI 或 AZW3 文档分段呈现到对话里，进度与消息保存在本地数据库。',
       version: '版本',
       platform: '平台',
       dataDir: '数据目录',
@@ -300,7 +311,7 @@ export const COPY = {
     duplicate: (n: number) => `${n} 个文档已存在，已复用已有文档`,
     importFail: '导入失败',
     dragTitle: '松开以添加文档',
-    dragSub: '支持 EPUB 与 TXT',
+    dragSub: '支持 EPUB、TXT、MOBI 与 AZW3',
     dragNone: '未识别到可添加的文件'
   },
   dialogs: {

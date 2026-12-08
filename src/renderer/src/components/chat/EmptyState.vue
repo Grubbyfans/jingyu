@@ -26,7 +26,7 @@ function selectDocument(event: MouseEvent): void {
     { section: COPY.chat.chooseDocument },
     ...library.books.map((book: Book) => ({
       label: book.title,
-      icon: book.format === 'epub' ? 'bookOpen' : 'fileText',
+      icon: book.format !== 'txt' ? 'bookOpen' : 'fileText',
       hint: book.format.toUpperCase(),
       action: () => {
         void actions.selectBookForDraft(book.id)

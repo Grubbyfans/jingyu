@@ -1,4 +1,4 @@
-export type BookFormat = 'epub' | 'txt'
+export type BookFormat = 'epub' | 'txt' | 'mobi' | 'azw3'
 
 export interface Book {
   id: string
@@ -92,6 +92,15 @@ export interface Chunk {
   chapterTitle: string
   firstInChapter: boolean
   bookEnd: boolean
+  totalChapters: number
+}
+
+export type ReaderDirection = 'forward' | 'backward'
+
+export interface ReaderChapter {
+  index: number
+  title: string
+  content: string
   totalChapters: number
 }
 
@@ -289,6 +298,18 @@ export interface JingyuApi {
     removeTurn(conversationId: string, turnId: string): Promise<RemoveTurnResult>
     regenerateRange(messageId: string): Promise<RegenerateRange>
     undoLast(conversationId: string, messageId: string): Promise<UndoResult>
+  }
+  reader: {
+    chapter(
+      conversationId: string,
+      chapterIndex: number,
+      direction: ReaderDirection
+    ): Promise<ReaderChapter | null>
+    saveProgress(
+      conversationId: string,
+      chapterIndex: number,
+      charOffset: number
+    ): Promise<Conversation>
   }
   settings: {
     get(): Promise<Settings>

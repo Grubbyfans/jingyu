@@ -524,7 +524,7 @@ function initialChapterIndex(bookId: string, format: BookFormat): number {
   const rows = getDb()
     .prepare('SELECT idx, title, length FROM chapters WHERE book_id = ? ORDER BY idx ASC')
     .all(bookId) as { idx: number; title: string; length: number }[]
-  const skipTocPages = format === 'epub'
+  const skipTocPages = format !== 'txt'
   const found = rows.find(
     (row) => row.length > 0 && !(skipTocPages && isTocPageTitle(row.title))
   )
@@ -589,6 +589,17 @@ export function moveConversationToProject(id: string, projectId: string | null):
   getDb()
     .prepare('UPDATE conversations SET project_id = ?, updated_at = ? WHERE id = ?')
     .run(target, Date.now(), id)
+  return getConversation(id)
+}
+
+export function updateConversationProgress(
+  id: string,
+  chapterIndex: number,
+  charOffset: number
+): Conversation {
+  getDb()
+    .prepare('UPDATE conversations SET chapter_index = ?, char_offset = ?, updated_at = ? WHERE id = ?')
+    .run(chapterIndex, charOffset, Date.now(), id)
   return getConversation(id)
 }
 

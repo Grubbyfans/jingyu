@@ -37,7 +37,7 @@ function draftPickBook(event: MouseEvent): void {
   for (const book of library.books) {
     items.push({
       label: book.title,
-      icon: book.format === 'epub' ? 'bookOpen' : 'fileText',
+      icon: book.format !== 'txt' ? 'bookOpen' : 'fileText',
       hint: book.format.toUpperCase(),
       action: () => {
         void actions.selectBookForDraft(book.id)

@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import AppIcon from '../common/AppIcon.vue'
 import { useLibraryStore } from '../../stores/library'
 import { useChatStore } from '../../stores/chat'
+import { useReadingStore } from '../../stores/reading'
 import { useSettingsStore } from '../../stores/settings'
 import { useUiStore } from '../../stores/ui'
 import { useConversationActions } from '../../composables/useConversationActions'
@@ -11,6 +12,7 @@ import { COPY } from '@shared/copy'
 
 const library = useLibraryStore()
 const chat = useChatStore()
+const reading = useReadingStore()
 const settings = useSettingsStore()
 const ui = useUiStore()
 const actions = useConversationActions()
@@ -30,6 +32,19 @@ const progressText = computed(() => {
     Math.round(current.progress * 100)
   )
 })
+
+const readingAvailable = computed(() => !!conv.value && !library.isDraft)
+
+async function toggleReading(): Promise<void> {
+  if (reading.open) {
+    await reading.leave()
+    return
+  }
+  const current = conv.value
+  if (!current || library.isDraft) return
+  if (chat.isBusy) await chat.stop()
+  await reading.enter(current)
+}
 
 function toggleSidebar(): void {
   void settings.update({ sidebarCollapsed: !collapsed.value })
@@ -85,6 +100,17 @@ function openMore(event: MouseEvent): void {
     </div>
 
     <div class="tb-right no-drag">
+      <button
+        class="icon-btn"
+        :aria-label="reading.open ? COPY.reading.backToChat : COPY.reading.enter"
+        v-tip="reading.open ? COPY.reading.backToChat : COPY.reading.enter"
+        :disabled="!readingAvailable"
+        :class="{ on: reading.open }"
+        data-reading-toggle
+        @click="toggleReading"
+      >
+        <AppIcon :name="reading.open ? 'chat' : 'bookOpen'" :size="17" />
+      </button>
       <button class="icon-btn" :aria-label="COPY.nav.search" v-tip="COPY.nav.search" @click="startSearch">
         <AppIcon name="search" :size="17" />
       </button>
@@ -142,5 +168,17 @@ function openMore(event: MouseEvent): void {
   align-items: center;
   gap: 2px;
   flex: none;
+}
+.tb-right .icon-btn.on {
+  color: var(--accent-text);
+  background: var(--bg-active);
+}
+.tb-right .icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.tb-right .icon-btn:disabled:hover {
+  background: transparent;
+  color: inherit;
 }
 </style>
