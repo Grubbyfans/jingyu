@@ -1,0 +1,70 @@
+.gitignore
+  h_7f20b2a03eb3b6 6
+docs/JingYu-PDF-P0-P1-实施报告.md
+  h_7f20b2a03eb3b6 1-92
+electron.vite.config.ts
+  h_7f20b2a03eb3b6 1-2,6-20
+package-lock.json
+  h_7f20b2a03eb3b6 18,1310-1574,6455-6466
+package.json
+  h_7f20b2a03eb3b6 24-25,33
+scripts/e2e-pdf.cjs
+  h_7f20b2a03eb3b6 1-506
+src/main/database/db.ts
+  h_7f20b2a03eb3b6 17-20,61-68,125-149
+src/main/database/repo.ts
+  h_7f20b2a03eb3b6 10-13,43-45,71,76-82,105,113-115,137-140,155-183,185-189,192-198,212-213,215-224,303-305,314-317,333-336,353-369,701-742,760-761
+src/main/ipc/index.ts
+  h_7f20b2a03eb3b6 2-9,15,42-45,48-49,65-84
+src/main/parsers/index.ts
+  h_7f20b2a03eb3b6 6,24-27
+src/main/parsers/pdf.ts
+  h_7f20b2a03eb3b6 1-74
+src/main/parsers/types.ts
+  h_7f20b2a03eb3b6 26-29
+src/main/services/library.ts
+  h_7f20b2a03eb3b6 2-11,101-113,116-123,132,142-150,165-167,274,281-285
+src/main/services/pdf.ts
+  h_7f20b2a03eb3b6 1-113
+src/preload/index.ts
+  h_7f20b2a03eb3b6 78-90
+src/renderer/src/App.vue
+  h_7f20b2a03eb3b6 7,239-240,242,316
+src/renderer/src/components/chat/ChatView.vue
+  h_7f20b2a03eb3b6 8,17,21-29,277-288
+src/renderer/src/components/common/AppIcon.vue
+  h_7f20b2a03eb3b6 65
+src/renderer/src/components/composer/Composer.vue
+  h_7f20b2a03eb3b6 55-56,59-63,66,100-103,580,600,626,630
+src/renderer/src/components/reading/PdfReader.vue
+  h_7f20b2a03eb3b6 1-1800
+src/renderer/src/components/settings/SettingsModal.vue
+  h_7f20b2a03eb3b6 59,63-89,846-852,856-863,895-899,935-940,949-952,1354-1362
+src/renderer/src/components/shell/TopBar.vue
+  h_7f20b2a03eb3b6 29-33
+src/renderer/src/stores/library.ts
+  h_7f20b2a03eb3b6 119-124,252
+src/renderer/src/stores/pdf.ts
+  h_7f20b2a03eb3b6 1-404
+src/renderer/src/stores/reading.ts
+  h_7f20b2a03eb3b6 16,64-68,194,197,205
+src/renderer/src/stores/ui.ts
+  h_7f20b2a03eb3b6 41,98,107
+src/shared/constants.ts
+  h_7f20b2a03eb3b6 103-110
+src/shared/copy.ts
+  h_7f20b2a03eb3b6 61,120-188,322,360,383
+src/shared/types.ts
+  h_7f20b2a03eb3b6 1-3,18-23,71-109,361-369
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6840f89ee52239c9981ec8ccea4eb4598966ae09",
+  "prompts": {},
+  "humans": {
+    "h_7f20b2a03eb3b6": {
+      "author": "周康 <1412873631@qq.com>"
+    }
+  }
+}
