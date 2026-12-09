@@ -6,3 +6,5 @@ vibe_images/
 src/renderer/public/pdfjs/
 *.tsbuildinfo
 .DS_Store
+
+docs/screenshots/
