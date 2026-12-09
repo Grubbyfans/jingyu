@@ -5,6 +5,7 @@ import MessageItem from './MessageItem.vue'
 import EmptyState from './EmptyState.vue'
 import { useLibraryStore } from '../../stores/library'
 import { useChatStore } from '../../stores/chat'
+import { useReadingStore } from '../../stores/reading'
 import { useUiStore } from '../../stores/ui'
 import { useConversationActions } from '../../composables/useConversationActions'
 import { COPY } from '@shared/copy'
@@ -13,8 +14,18 @@ import type { MenuItem } from '../../stores/ui'
 
 const library = useLibraryStore()
 const chat = useChatStore()
+const reading = useReadingStore()
 const ui = useUiStore()
 const actions = useConversationActions()
+
+const isPdf = computed(() => library.activeConversation?.bookFormat === 'pdf')
+
+async function startReading(): Promise<void> {
+  const conversation = library.activeConversation
+  if (!conversation) return
+  if (chat.isBusy) await chat.stop()
+  await reading.enter(conversation)
+}
 
 const scroller = ref<HTMLElement>()
 const follow = ref(true)
@@ -263,7 +274,18 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-else class="stage">
-      <div v-if="showStart" class="conv-start">
+      <div v-if="showStart && isPdf" class="conv-start">
+        <div class="conv-start-mark">
+          <AppIcon name="fileText" :size="22" />
+        </div>
+        <h2 class="conv-start-title">{{ COPY.pdf.readTitle }}</h2>
+        <p class="conv-start-sub">{{ COPY.pdf.readSub }}</p>
+        <button class="btn primary" data-pdf-start @click="startReading">
+          <AppIcon name="bookOpen" :size="16" />
+          {{ COPY.pdf.startReading }}
+        </button>
+      </div>
+      <div v-else-if="showStart" class="conv-start">
         <div class="conv-start-mark">
           <AppIcon name="bookOpen" :size="22" />
         </div>

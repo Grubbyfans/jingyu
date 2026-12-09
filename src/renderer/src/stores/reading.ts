@@ -13,6 +13,7 @@ export const useReadingStore = defineStore('reading', () => {
   const library = useLibraryStore()
 
   const open = ref(false)
+  const mode = ref<'text' | 'pdf'>('text')
   const conversationId = ref<string | null>(null)
   const chapters = ref<ReaderChapter[]>([])
   const loadingInitial = ref(false)
@@ -60,6 +61,11 @@ export const useReadingStore = defineStore('reading', () => {
     resetData()
     open.value = true
     conversationId.value = conversation.id
+    if (conversation.bookFormat === 'pdf') {
+      mode.value = 'pdf'
+      return
+    }
+    mode.value = 'text'
     initialOffset.value = conversation.charOffset
     loadingInitial.value = true
     try {
@@ -185,9 +191,10 @@ export const useReadingStore = defineStore('reading', () => {
   }
 
   async function leave(): Promise<void> {
-    await flush()
+    if (mode.value === 'text') await flush()
     gen++
     open.value = false
+    mode.value = 'text'
     conversationId.value = null
     clearSave()
     resetData()
@@ -195,6 +202,7 @@ export const useReadingStore = defineStore('reading', () => {
 
   return {
     open,
+    mode,
     conversationId,
     chapters,
     loadingInitial,

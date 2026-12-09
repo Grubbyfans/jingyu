@@ -26,11 +26,11 @@ const title = computed(() =>
 const progressText = computed(() => {
   const current = conv.value
   if (!current) return ''
-  return COPY.chat.progress(
-    current.chapterIndex + 1,
-    current.totalChapters,
-    Math.round(current.progress * 100)
-  )
+  const percent = Math.round(current.progress * 100)
+  if (current.bookFormat === 'pdf') {
+    return COPY.pdf.progress(current.pdfPage + 1, current.totalChapters, percent)
+  }
+  return COPY.chat.progress(current.chapterIndex + 1, current.totalChapters, percent)
 })
 
 const readingAvailable = computed(() => !!conv.value && !library.isDraft)

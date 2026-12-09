@@ -1,4 +1,6 @@
-export type BookFormat = 'epub' | 'txt' | 'mobi' | 'azw3'
+export type BookFormat = 'epub' | 'txt' | 'mobi' | 'azw3' | 'pdf'
+export type PdfViewMode = 'scroll' | 'single'
+export type PdfZoomMode = 'fit-width' | 'fit-page' | 'manual'
 
 export interface Book {
   id: string
@@ -13,6 +15,12 @@ export interface Book {
   importedAt: number
   chapterCount: number
   totalChars: number
+  /** PDF 页数；其他格式为 0 */
+  pageCount: number
+  /** PDF 是否受密码保护 */
+  encrypted: boolean
+  /** 是否已生成首页缩略图 */
+  hasThumbnail: boolean
 }
 
 export interface ChapterMeta {
@@ -60,6 +68,45 @@ export interface Conversation {
   totalChapters: number
   totalChars: number
   progress: number
+  /** PDF 当前页（从 0 开始） */
+  pdfPage: number
+  /** PDF 页内相对偏移（0–1） */
+  pdfOffset: number
+  pdfViewMode: PdfViewMode
+  pdfZoom: PdfZoomMode
+  pdfScale: number
+  pdfInvert: boolean
+  pdfBookmarks: PdfBookmark[]
+}
+
+export interface PdfBookmark {
+  id: string
+  page: number
+  offset: number
+  label: string
+  createdAt: number
+}
+
+export interface PdfProgress {
+  page: number
+  offset: number
+  viewMode: PdfViewMode
+  zoom: PdfZoomMode
+  scale: number
+  invert: boolean
+}
+
+export interface PdfFileInfo {
+  size: number
+  pageCount: number
+  encrypted: boolean
+}
+
+export interface PdfOutlineEntry {
+  title: string
+  level: number
+  /** 目标页（从 0 开始）；null 表示仅分组标题 */
+  pageIndex: number | null
 }
 
 export type MessageRole = 'user' | 'assistant'
@@ -310,6 +357,15 @@ export interface JingyuApi {
       chapterIndex: number,
       charOffset: number
     ): Promise<Conversation>
+  }
+  pdf: {
+    info(bookId: string): Promise<PdfFileInfo>
+    syncMeta(bookId: string, pageCount: number, encrypted: boolean): Promise<Book>
+    range(bookId: string, begin: number, end: number): Promise<Uint8Array>
+    saveProgress(conversationId: string, progress: PdfProgress): Promise<Conversation>
+    saveBookmarks(conversationId: string, bookmarks: PdfBookmark[]): Promise<Conversation>
+    thumbnail(bookId: string): Promise<string | null>
+    saveThumbnail(bookId: string, dataUrl: string): Promise<void>
   }
   settings: {
     get(): Promise<Settings>

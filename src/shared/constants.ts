@@ -100,6 +100,14 @@ export const DEFAULT_SETTINGS: Settings = {
 }
 
 export const MAX_IMPORT_FILE_MB = 200
+
+export const PDF_MIN_SCALE = 0.3
+export const PDF_MAX_SCALE = 5
+export const PDF_DPR_CAP = 2
+export const PDF_MAX_CANVAS_PIXELS = 16_000_000
+export const PDF_RANGE_CHUNK = 262144
+export const PDF_MAX_RANGE_BYTES = 32 * 1024 * 1024
+export const PDF_THUMBNAIL_WIDTH = 240
 export const MIN_SIDEBAR_WIDTH = 224
 export const MAX_SIDEBAR_WIDTH = 420
 export const DEFAULT_SIDEBAR_WIDTH = 256

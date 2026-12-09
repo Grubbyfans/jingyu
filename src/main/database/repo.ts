@@ -7,6 +7,10 @@ import type {
   Conversation,
   HistoryPage,
   MessageStatus,
+  PdfBookmark,
+  PdfProgress,
+  PdfViewMode,
+  PdfZoomMode,
   Project,
   RegenerateRange,
   RemoveTurnResult,
@@ -36,6 +40,9 @@ interface BookRow {
   imported_at: number
   chapter_count: number
   total_chars: number
+  page_count: number
+  encrypted: number
+  thumbnail_path: string | null
 }
 
 interface ProjectRow {
@@ -61,10 +68,18 @@ interface ConversationRow {
   sort_order: number
   book_title: string
   book_format: string
+  book_page_count: number
   total_chapters: number
   total_chars: number
   before_chars: number
   current_len: number
+  pdf_page: number
+  pdf_offset: number
+  pdf_view_mode: string
+  pdf_zoom: string
+  pdf_scale: number
+  pdf_invert: number
+  pdf_bookmarks: string
 }
 
 interface MessageRow {
@@ -87,6 +102,7 @@ interface MessageRow {
 const BOOK_COLUMNS = `
   b.id, b.title, b.author, b.format, b.file_path, b.file_hash, b.encoding,
   b.original_filename, b.file_size, b.imported_at,
+  b.page_count, b.encrypted, b.thumbnail_path,
   (SELECT COUNT(*) FROM chapters c WHERE c.book_id = b.id) AS chapter_count,
   (SELECT COALESCE(SUM(length), 0) FROM chapters c WHERE c.book_id = b.id) AS total_chars
 `
@@ -94,7 +110,9 @@ const BOOK_COLUMNS = `
 const CONVERSATION_SELECT = `
   SELECT cv.id, cv.book_id, cv.title, cv.chapter_index, cv.char_offset,
          cv.created_at, cv.updated_at, cv.pinned, cv.project_id, cv.archived, cv.sort_order,
-         b.title AS book_title, b.format AS book_format,
+         cv.pdf_page, cv.pdf_offset, cv.pdf_view_mode, cv.pdf_zoom, cv.pdf_scale, cv.pdf_invert,
+         cv.pdf_bookmarks,
+         b.title AS book_title, b.format AS book_format, b.page_count AS book_page_count,
          (SELECT COUNT(*) FROM chapters c WHERE c.book_id = cv.book_id) AS total_chapters,
          (SELECT COALESCE(SUM(length), 0) FROM chapters c WHERE c.book_id = cv.book_id) AS total_chars,
          (SELECT COALESCE(SUM(length), 0) FROM chapters c WHERE c.book_id = cv.book_id AND c.idx < cv.chapter_index) AS before_chars,
@@ -116,7 +134,10 @@ function mapBook(row: BookRow): Book {
     fileSize: row.file_size,
     importedAt: row.imported_at,
     chapterCount: row.chapter_count,
-    totalChars: row.total_chars
+    totalChars: row.total_chars,
+    pageCount: row.page_count,
+    encrypted: row.encrypted === 1,
+    hasThumbnail: !!row.thumbnail_path
   }
 }
 
@@ -131,10 +152,50 @@ function mapProject(row: ProjectRow): Project {
   }
 }
 
+function mapPdfBookmarks(raw: string, pages: number): PdfBookmark[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw || '[]')
+  } catch {
+    return []
+  }
+  if (!Array.isArray(parsed)) return []
+  const out: PdfBookmark[] = []
+  for (const item of parsed) {
+    if (!item || typeof item !== 'object') continue
+    const value = item as Record<string, unknown>
+    const page = Number(value.page)
+    const offset = Number(value.offset)
+    if (!Number.isFinite(page) || !Number.isFinite(offset)) continue
+    out.push({
+      id: typeof value.id === 'string' && value.id ? value.id : randomUUID(),
+      page: Math.max(0, Math.min(Math.floor(page), Math.max(pages - 1, 0))),
+      offset: Math.max(0, Math.min(offset, 0.9999)),
+      label:
+        typeof value.label === 'string' && value.label.trim()
+          ? value.label.trim().slice(0, 120)
+          : `第 ${Math.max(1, Math.floor(page) + 1)} 页`,
+      createdAt: Number.isFinite(Number(value.createdAt)) ? Number(value.createdAt) : Date.now()
+    })
+  }
+  return out.slice(0, 200)
+}
+
 function mapConversation(row: ConversationRow): Conversation {
+  const format = row.book_format as BookFormat
+  const isPdf = format === 'pdf'
+  const pages = row.book_page_count || 0
+  const pdfPage = Math.max(0, Math.min(row.pdf_page || 0, Math.max(pages - 1, 0)))
+  const pdfOffset = Math.max(0, Math.min(row.pdf_offset || 0, 0.9999))
   const total = row.total_chars || 0
   const current = Math.min(row.char_offset || 0, row.current_len || 0)
-  const progress = total > 0 ? Math.max(0, Math.min(1, (row.before_chars + current) / total)) : 0
+  const textProgress =
+    total > 0 ? Math.max(0, Math.min(1, (row.before_chars + current) / total)) : 0
+  const progress = isPdf
+    ? pages > 0
+      ? Math.max(0, Math.min(1, (pdfPage + pdfOffset) / pages))
+      : 0
+    : textProgress
   return {
     id: row.id,
     bookId: row.book_id,
@@ -148,10 +209,19 @@ function mapConversation(row: ConversationRow): Conversation {
     archived: row.archived === 1,
     sortOrder: row.sort_order,
     bookTitle: row.book_title,
-    bookFormat: row.book_format as BookFormat,
-    totalChapters: row.total_chapters,
+    bookFormat: format,
+    totalChapters: isPdf ? pages : row.total_chapters,
     totalChars: total,
-    progress
+    progress,
+    pdfPage: isPdf ? pdfPage : 0,
+    pdfOffset: isPdf ? pdfOffset : 0,
+    pdfViewMode: (row.pdf_view_mode === 'single' ? 'single' : 'scroll') as PdfViewMode,
+    pdfZoom: (
+      row.pdf_zoom === 'fit-page' || row.pdf_zoom === 'manual' ? row.pdf_zoom : 'fit-width'
+    ) as PdfZoomMode,
+    pdfScale: Number.isFinite(row.pdf_scale) && row.pdf_scale > 0 ? row.pdf_scale : 1,
+    pdfInvert: row.pdf_invert === 1,
+    pdfBookmarks: isPdf ? mapPdfBookmarks(row.pdf_bookmarks, pages) : []
   }
 }
 
@@ -230,6 +300,9 @@ export function insertBookWithChapters(
     encoding: string | null
     originalFilename: string
     fileSize: number
+    pageCount?: number
+    encrypted?: boolean
+    thumbnailPath?: string | null
   },
   chapters: ChapterInput[],
   toc: TocInput[] = []
@@ -238,8 +311,10 @@ export function insertBookWithChapters(
   const id = randomUUID()
   const now = Date.now()
   const insertBook = db.prepare(
-    `INSERT INTO books (id, title, author, format, file_path, file_hash, encoding, original_filename, file_size, imported_at)
-     VALUES (@id, @title, @author, @format, @filePath, @fileHash, @encoding, @originalFilename, @fileSize, @importedAt)`
+    `INSERT INTO books (id, title, author, format, file_path, file_hash, encoding, original_filename,
+       file_size, imported_at, page_count, encrypted, thumbnail_path)
+     VALUES (@id, @title, @author, @format, @filePath, @fileHash, @encoding, @originalFilename,
+       @fileSize, @importedAt, @pageCount, @encrypted, @thumbnailPath)`
   )
   const insertChapter = db.prepare(
     `INSERT INTO chapters (book_id, idx, title, content, length) VALUES (?, ?, ?, ?, ?)`
@@ -255,7 +330,10 @@ export function insertBookWithChapters(
       encoding: meta.encoding,
       originalFilename: meta.originalFilename,
       fileSize: meta.fileSize,
-      importedAt: now
+      importedAt: now,
+      pageCount: meta.pageCount ?? 0,
+      encrypted: meta.encrypted ? 1 : 0,
+      thumbnailPath: meta.thumbnailPath ?? null
     })
     chapters.forEach((chapter, index) => {
       insertChapter.run(id, index, chapter.title, chapter.content, chapter.content.length)
@@ -270,6 +348,23 @@ export function insertBookWithChapters(
 
 export function updateBookEncoding(id: string, encoding: string | null): void {
   getDb().prepare('UPDATE books SET encoding = ? WHERE id = ?').run(encoding, id)
+}
+
+export function updateBookPdfMeta(id: string, pageCount: number, encrypted: boolean): void {
+  getDb()
+    .prepare('UPDATE books SET page_count = ?, encrypted = ? WHERE id = ?')
+    .run(Math.max(0, Math.floor(pageCount) || 0), encrypted ? 1 : 0, id)
+}
+
+export function setBookThumbnail(id: string, thumbnailPath: string | null): void {
+  getDb().prepare('UPDATE books SET thumbnail_path = ? WHERE id = ?').run(thumbnailPath, id)
+}
+
+export function getBookThumbnail(id: string): string | null {
+  const row = getDb()
+    .prepare('SELECT thumbnail_path FROM books WHERE id = ?')
+    .get(id) as { thumbnail_path: string | null } | undefined
+  return row?.thumbnail_path ?? null
 }
 
 export interface ReparseOutcome {
@@ -603,6 +698,48 @@ export function updateConversationProgress(
   return getConversation(id)
 }
 
+export function updatePdfProgress(id: string, progress: PdfProgress): Conversation {
+  const row = getDb()
+    .prepare(
+      `SELECT b.page_count FROM conversations cv JOIN books b ON b.id = cv.book_id
+       WHERE cv.id = ?`
+    )
+    .get(id) as { page_count: number } | undefined
+  if (!row) throw new Error('会话不存在或已被删除')
+  const pages = Math.max(1, row.page_count || 0)
+  const page = Math.max(0, Math.min(Math.floor(progress.page) || 0, pages - 1))
+  const offset = Math.max(0, Math.min(Number(progress.offset) || 0, 0.9999))
+  const viewMode: PdfViewMode = progress.viewMode === 'single' ? 'single' : 'scroll'
+  const zoom: PdfZoomMode =
+    progress.zoom === 'fit-page' || progress.zoom === 'manual' ? progress.zoom : 'fit-width'
+  const scale = Number.isFinite(progress.scale)
+    ? Math.max(0.1, Math.min(progress.scale, 10))
+    : 1
+  getDb()
+    .prepare(
+      `UPDATE conversations SET pdf_page = ?, pdf_offset = ?, pdf_view_mode = ?, pdf_zoom = ?,
+         pdf_scale = ?, pdf_invert = ?, updated_at = ? WHERE id = ?`
+    )
+    .run(page, offset, viewMode, zoom, scale, progress.invert ? 1 : 0, Date.now(), id)
+  return getConversation(id)
+}
+
+export function updatePdfBookmarks(id: string, bookmarks: PdfBookmark[]): Conversation {
+  const row = getDb()
+    .prepare(
+      `SELECT b.page_count, b.format FROM conversations cv JOIN books b ON b.id = cv.book_id
+       WHERE cv.id = ?`
+    )
+    .get(id) as { page_count: number; format: string } | undefined
+  if (!row) throw new Error('会话不存在或已被删除')
+  if (row.format !== 'pdf') throw new Error('仅 PDF 会话支持书签')
+  const sanitized = mapPdfBookmarks(JSON.stringify(bookmarks), Math.max(1, row.page_count || 0))
+  getDb()
+    .prepare('UPDATE conversations SET pdf_bookmarks = ?, updated_at = ? WHERE id = ?')
+    .run(JSON.stringify(sanitized), Date.now(), id)
+  return getConversation(id)
+}
+
 export function clearConversationMessages(id: string): void {
   const db = getDb()
   const tx = db.transaction(() => {
@@ -620,7 +757,8 @@ export function resetConversation(id: string): Conversation {
   const tx = db.transaction(() => {
     db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(id)
     db.prepare(
-      'UPDATE conversations SET chapter_index = ?, char_offset = 0, updated_at = ? WHERE id = ?'
+      `UPDATE conversations SET chapter_index = ?, char_offset = 0, pdf_page = 0, pdf_offset = 0,
+         updated_at = ? WHERE id = ?`
     ).run(chapterIndex, now, id)
   })
   tx()

@@ -1,5 +1,14 @@
 import { app } from 'electron'
-import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'fs'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  statSync,
+  unlinkSync
+} from 'fs'
 import { copyFile } from 'node:fs/promises'
 import { basename, extname, join } from 'path'
 import type {
@@ -89,10 +98,29 @@ function parseBookInWorker(filePath: string, fallback: string): Promise<ImportPa
   })
 }
 
+function assertPdfHeader(filePath: string): void {
+  const fd = openSync(filePath, 'r')
+  try {
+    const head = Buffer.alloc(5)
+    const read = readSync(fd, head, 0, 5, 0)
+    if (read !== 5 || head.toString('latin1') !== '%PDF-') {
+      throw new Error('不是有效的 PDF 文件（缺少 %PDF- 文件头）')
+    }
+  } finally {
+    closeSync(fd)
+  }
+}
+
 export async function importOne(filePath: string): Promise<ImportResult> {
   const ext = extname(filePath).toLowerCase()
-  if (ext !== '.epub' && ext !== '.txt' && ext !== '.mobi' && ext !== '.azw3') {
-    throw new Error('仅支持 EPUB、TXT、MOBI、AZW3 格式')
+  if (
+    ext !== '.epub' &&
+    ext !== '.txt' &&
+    ext !== '.mobi' &&
+    ext !== '.azw3' &&
+    ext !== '.pdf'
+  ) {
+    throw new Error('仅支持 EPUB、TXT、MOBI、AZW3、PDF 格式')
   }
   if (!existsSync(filePath)) throw new Error('文件不存在或已被移动')
   const stat = statSync(filePath)
@@ -101,6 +129,7 @@ export async function importOne(filePath: string): Promise<ImportResult> {
   if (stat.size > MAX_IMPORT_FILE_MB * 1024 * 1024) {
     throw new Error(`文件过大（超过 ${MAX_IMPORT_FILE_MB} MB）`)
   }
+  if (ext === '.pdf') assertPdfHeader(filePath)
 
   const fallback = fallbackTitle(filePath)
   const outcome = await parseBookInWorker(filePath, fallback)
@@ -110,9 +139,15 @@ export async function importOne(filePath: string): Promise<ImportResult> {
   const parsed = outcome.parsed
   if (!parsed) throw new Error('解析失败：未返回解析结果')
 
-  const totalChars = parsed.chapters.reduce((sum, c) => sum + c.content.trim().length, 0)
-  if (parsed.chapters.length === 0 || totalChars === 0) {
-    throw new Error('空白书籍：未解析到任何正文内容')
+  if (parsed.format === 'pdf') {
+    if (!parsed.encrypted && !(parsed.pageCount && parsed.pageCount > 0)) {
+      throw new Error('PDF 没有可显示的页面，无法导入')
+    }
+  } else {
+    const totalChars = parsed.chapters.reduce((sum, c) => sum + c.content.trim().length, 0)
+    if (parsed.chapters.length === 0 || totalChars === 0) {
+      throw new Error('空白书籍：未解析到任何正文内容')
+    }
   }
 
   const dest = join(booksDir(), `${outcome.hash}${ext}`)
@@ -127,7 +162,9 @@ export async function importOne(filePath: string): Promise<ImportResult> {
       fileHash: outcome.hash,
       encoding: parsed.encoding,
       originalFilename: basename(filePath),
-      fileSize: stat.size
+      fileSize: stat.size,
+      pageCount: parsed.pageCount ?? 0,
+      encrypted: parsed.encrypted ?? false
     },
     parsed.chapters,
     parsed.toc
@@ -234,11 +271,17 @@ export function deleteBook(bookId: string): DeleteBookResult {
       `还有 ${references.length} 个会话正在使用该文档，无法删除。\n请先删除这些会话或改用其他文档。\n\n${lines}`
     )
   }
+  const thumbnail = repo.getBookThumbnail(bookId)
   repo.deleteBook(bookId)
   try {
     if (existsSync(book.filePath)) unlinkSync(book.filePath)
   } catch {
     /* 文件可能已被外部删除，忽略 */
+  }
+  try {
+    if (thumbnail && existsSync(thumbnail)) unlinkSync(thumbnail)
+  } catch {
+    /* 缩略图可能已被清理，忽略 */
   }
   return { deleted: true }
 }

@@ -56,8 +56,36 @@ const lineLocal = ref(settings.settings.lineHeight)
 
 const details = reactive<Record<string, BookDetail>>({})
 const loadingBook = reactive<Record<string, boolean>>({})
+const covers = reactive<Record<string, string>>({})
 const expanded = ref<string[]>([])
 const chaptersOpen = ref<string[]>([])
+
+const pdfCoverKeys = computed(() =>
+  library.books
+    .filter((book) => book.format === 'pdf' && book.hasThumbnail)
+    .map((book) => book.id)
+    .join(',')
+)
+
+watch(
+  [() => ui.settingsTab, pdfCoverKeys],
+  () => {
+    if (ui.settingsTab === 'documents') void loadCovers()
+  },
+  { immediate: true }
+)
+
+async function loadCovers(): Promise<void> {
+  for (const book of library.books) {
+    if (book.format !== 'pdf' || !book.hasThumbnail || covers[book.id]) continue
+    try {
+      const url = await window.api.pdf.thumbnail(book.id)
+      if (url) covers[book.id] = url
+    } catch {
+      /* thumbnail is optional */
+    }
+  }
+}
 
 const themes: { key: ThemeMode; label: string; icon: string }[] = [
   { key: 'system', label: COPY.settings.appearance.themeSystem, icon: 'monitor' },
@@ -815,13 +843,24 @@ function formatChars(n: number): string {
 
             <div v-for="book in library.books" :key="book.id" class="book-card">
               <div class="book-head" @click="toggleExpand(book.id)">
-                <div class="book-badge">{{ book.format.toUpperCase() }}</div>
+                <img
+                  v-if="covers[book.id]"
+                  class="book-cover"
+                  :src="covers[book.id]"
+                  alt=""
+                />
+                <div v-else class="book-badge">{{ book.format.toUpperCase() }}</div>
                 <div class="book-info">
                   <div class="book-title">{{ book.title }}</div>
                   <div class="book-meta">
-                    {{ book.author || COPY.settings.documents.unknownAuthor }} · {{ book.chapterCount }} 章 ·
-                    {{ formatChars(book.totalChars) }} · {{ formatSize(book.fileSize) }} ·
-                    {{ formatDate(book.importedAt) }}
+                    {{ book.author || COPY.settings.documents.unknownAuthor }} ·
+                    <template v-if="book.format === 'pdf'">
+                      {{ COPY.pdf.pageCount(book.pageCount) }}
+                    </template>
+                    <template v-else>
+                      {{ book.chapterCount }} 章 · {{ formatChars(book.totalChars) }}
+                    </template>
+                    · {{ formatSize(book.fileSize) }} · {{ formatDate(book.importedAt) }}
                   </div>
                 </div>
                 <div class="book-right">
@@ -853,7 +892,11 @@ function formatChars(n: number): string {
                       <AppIcon name="rotate" :size="14" />
                       {{ COPY.settings.documents.restart }}
                     </button>
-                    <button class="btn sm" @click="toggleChapters(book.id)">
+                    <button
+                      v-if="book.format !== 'pdf'"
+                      class="btn sm"
+                      @click="toggleChapters(book.id)"
+                    >
                       <AppIcon name="list" :size="14" />
                       {{ COPY.settings.documents.chapters }}
                     </button>
@@ -889,7 +932,12 @@ function formatChars(n: number): string {
                       <div class="conv-line">
                         <span class="conv-name">{{ conv.title }}</span>
                         <span class="conv-progress">
-                          {{ COPY.chat.progress(conv.chapterIndex + 1, conv.totalChapters, Math.round(conv.progress * 100)) }}
+                          <template v-if="conv.bookFormat === 'pdf'">
+                            {{ COPY.pdf.progress(conv.pdfPage + 1, conv.totalChapters, Math.round(conv.progress * 100)) }}
+                          </template>
+                          <template v-else>
+                            {{ COPY.chat.progress(conv.chapterIndex + 1, conv.totalChapters, Math.round(conv.progress * 100)) }}
+                          </template>
                         </span>
                       </div>
                       <div class="progress">
@@ -898,7 +946,10 @@ function formatChars(n: number): string {
                     </div>
                   </div>
 
-                  <div v-if="chaptersOpen.includes(book.id)" class="chapter-block">
+                  <div
+                    v-if="book.format !== 'pdf' && chaptersOpen.includes(book.id)"
+                    class="chapter-block"
+                  >
                     <div class="sub-title">{{ COPY.settings.documents.chapters }}</div>
                     <div class="chapter-list scroll-thin">
                       <button
@@ -1297,6 +1348,15 @@ function formatChars(n: number): string {
   font-weight: 700;
   letter-spacing: 0.5px;
   color: var(--text-secondary);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+}
+.book-cover {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
   background: var(--bg-inset);
   border: 1px solid var(--border-subtle);
 }

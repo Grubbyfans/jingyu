@@ -23,4 +23,8 @@ export interface ParsedBook {
   encoding: string | null
   chapters: ParsedChapter[]
   toc: ParsedTocEntry[]
+  /** PDF 页数 */
+  pageCount?: number
+  /** PDF 是否受密码保护 */
+  encrypted?: boolean
 }

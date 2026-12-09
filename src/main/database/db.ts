@@ -14,7 +14,10 @@ CREATE TABLE IF NOT EXISTS books (
   encoding TEXT,
   original_filename TEXT NOT NULL,
   file_size INTEGER NOT NULL,
-  imported_at INTEGER NOT NULL
+  imported_at INTEGER NOT NULL,
+  page_count INTEGER NOT NULL DEFAULT 0,
+  encrypted INTEGER NOT NULL DEFAULT 0,
+  thumbnail_path TEXT
 );
 
 CREATE TABLE IF NOT EXISTS chapters (
@@ -55,7 +58,14 @@ CREATE TABLE IF NOT EXISTS conversations (
   pinned INTEGER NOT NULL DEFAULT 0,
   project_id TEXT,
   archived INTEGER NOT NULL DEFAULT 0,
-  sort_order INTEGER NOT NULL DEFAULT 0
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  pdf_page INTEGER NOT NULL DEFAULT 0,
+  pdf_offset REAL NOT NULL DEFAULT 0,
+  pdf_view_mode TEXT NOT NULL DEFAULT 'scroll',
+  pdf_zoom TEXT NOT NULL DEFAULT 'fit-width',
+  pdf_scale REAL NOT NULL DEFAULT 1,
+  pdf_invert INTEGER NOT NULL DEFAULT 0,
+  pdf_bookmarks TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -112,6 +122,31 @@ function migrate(instance: Database.Database): void {
   ensureColumn(instance, 'conversations', 'project_id', 'project_id TEXT')
   ensureColumn(instance, 'conversations', 'archived', 'archived INTEGER NOT NULL DEFAULT 0')
   ensureColumn(instance, 'conversations', 'sort_order', 'sort_order INTEGER NOT NULL DEFAULT 0')
+  ensureColumn(instance, 'conversations', 'pdf_page', 'pdf_page INTEGER NOT NULL DEFAULT 0')
+  ensureColumn(instance, 'conversations', 'pdf_offset', 'pdf_offset REAL NOT NULL DEFAULT 0')
+  ensureColumn(
+    instance,
+    'conversations',
+    'pdf_view_mode',
+    "pdf_view_mode TEXT NOT NULL DEFAULT 'scroll'"
+  )
+  ensureColumn(
+    instance,
+    'conversations',
+    'pdf_zoom',
+    "pdf_zoom TEXT NOT NULL DEFAULT 'fit-width'"
+  )
+  ensureColumn(instance, 'conversations', 'pdf_scale', 'pdf_scale REAL NOT NULL DEFAULT 1')
+  ensureColumn(instance, 'conversations', 'pdf_invert', 'pdf_invert INTEGER NOT NULL DEFAULT 0')
+  ensureColumn(
+    instance,
+    'conversations',
+    'pdf_bookmarks',
+    "pdf_bookmarks TEXT NOT NULL DEFAULT '[]'"
+  )
+  ensureColumn(instance, 'books', 'page_count', 'page_count INTEGER NOT NULL DEFAULT 0')
+  ensureColumn(instance, 'books', 'encrypted', 'encrypted INTEGER NOT NULL DEFAULT 0')
+  ensureColumn(instance, 'books', 'thumbnail_path', 'thumbnail_path TEXT')
   instance.exec('CREATE INDEX IF NOT EXISTS idx_conversations_project ON conversations(project_id)')
   instance.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
 

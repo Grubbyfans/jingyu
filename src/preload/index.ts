@@ -75,6 +75,19 @@ const api: JingyuApi = {
     saveProgress: (conversationId, chapterIndex, charOffset) =>
       ipcRenderer.invoke('reader:saveProgress', conversationId, chapterIndex, charOffset)
   },
+  pdf: {
+    info: (bookId) => ipcRenderer.invoke('pdf:info', bookId),
+    syncMeta: (bookId, pageCount, encrypted) =>
+      ipcRenderer.invoke('pdf:syncMeta', bookId, pageCount, encrypted),
+    range: (bookId, begin, end) => ipcRenderer.invoke('pdf:range', bookId, begin, end),
+    saveProgress: (conversationId, progress) =>
+      ipcRenderer.invoke('pdf:saveProgress', conversationId, progress),
+    saveBookmarks: (conversationId, bookmarks) =>
+      ipcRenderer.invoke('pdf:saveBookmarks', conversationId, bookmarks),
+    thumbnail: (bookId) => ipcRenderer.invoke('pdf:thumbnail', bookId),
+    saveThumbnail: (bookId, dataUrl) =>
+      ipcRenderer.invoke('pdf:saveThumbnail', bookId, dataUrl)
+  },
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),
     update: (patch: SettingsPatch) => ipcRenderer.invoke('settings:update', patch),

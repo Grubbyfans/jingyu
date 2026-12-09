@@ -38,6 +38,7 @@ interface PromptState {
   value: string
   placeholder: string
   confirmText: string
+  password: boolean
   resolve: (value: string | null) => void
 }
 
@@ -94,6 +95,7 @@ export const useUiStore = defineStore('ui', () => {
     value?: string
     placeholder?: string
     confirmText?: string
+    password?: boolean
   }): Promise<string | null> {
     return new Promise((resolve) => {
       promptState.value = {
@@ -102,6 +104,7 @@ export const useUiStore = defineStore('ui', () => {
         value: opts.value ?? '',
         placeholder: opts.placeholder ?? '',
         confirmText: opts.confirmText ?? '保存',
+        password: opts.password ?? false,
         resolve
       }
     })

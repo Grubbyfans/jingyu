@@ -4,6 +4,7 @@ import Sidebar from './components/sidebar/Sidebar.vue'
 import TopBar from './components/shell/TopBar.vue'
 import ChatView from './components/chat/ChatView.vue'
 import ReadingView from './components/reading/ReadingView.vue'
+import PdfReader from './components/reading/PdfReader.vue'
 import Composer from './components/composer/Composer.vue'
 import SettingsModal from './components/settings/SettingsModal.vue'
 import AppIcon from './components/common/AppIcon.vue'
@@ -235,9 +236,10 @@ onUnmounted(() => {
     <Sidebar />
     <section class="main">
       <TopBar />
-      <ReadingView v-if="reading.open" />
+      <PdfReader v-if="reading.open && reading.mode === 'pdf'" />
+      <ReadingView v-else-if="reading.open" />
       <ChatView v-else />
-      <Composer :reading="reading.open" />
+      <Composer v-if="!(reading.open && reading.mode === 'pdf')" :reading="reading.open" />
     </section>
 
     <SettingsModal v-if="ui.settingsOpen" />
@@ -311,6 +313,7 @@ onUnmounted(() => {
           ref="promptInput"
           v-model="promptValue"
           class="field"
+          :type="ui.promptState.password ? 'password' : 'text'"
           :placeholder="ui.promptState.placeholder"
           spellcheck="false"
           @keydown.enter="submitPrompt"

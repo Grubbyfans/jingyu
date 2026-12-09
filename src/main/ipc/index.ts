@@ -1,10 +1,18 @@
 import { app, dialog, ipcMain, shell } from 'electron'
-import type { CommitParams, JumpParams, ReaderDirection, SettingsPatch } from '@shared/types'
+import type {
+  CommitParams,
+  JumpParams,
+  PdfBookmark,
+  PdfProgress,
+  ReaderDirection,
+  SettingsPatch
+} from '@shared/types'
 import { APP_VERSION, normalizeAppDisplayName } from '@shared/constants'
 import { COPY } from '@shared/copy'
 import { backupDatabase } from '../database/db'
 import * as repo from '../database/repo'
 import * as library from '../services/library'
+import * as pdf from '../services/pdf'
 import * as reader from '../services/reader'
 import { applyThemeSource, getMainWindow } from '../window'
 
@@ -31,10 +39,14 @@ export function registerIpc(): void {
       buttonLabel: COPY.composer.attach,
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: '电子书 (EPUB / TXT / MOBI / AZW3)', extensions: ['epub', 'txt', 'mobi', 'azw3'] },
+        {
+          name: '电子书 (EPUB / TXT / MOBI / AZW3 / PDF)',
+          extensions: ['epub', 'txt', 'mobi', 'azw3', 'pdf']
+        },
         { name: 'EPUB', extensions: ['epub'] },
         { name: 'TXT', extensions: ['txt'] },
-        { name: 'MOBI / AZW3', extensions: ['mobi', 'azw3'] }
+        { name: 'MOBI / AZW3', extensions: ['mobi', 'azw3'] },
+        { name: 'PDF', extensions: ['pdf'] }
       ]
     })
     return result.canceled ? [] : result.filePaths
@@ -49,6 +61,26 @@ export function registerIpc(): void {
     library.reparseEncoding(bookId, encoding)
   )
   ipcMain.handle('library:delete', (_e, bookId: string) => library.deleteBook(bookId))
+
+  ipcMain.handle('pdf:info', (_e, bookId: string) => pdf.getPdfInfo(bookId))
+  ipcMain.handle('pdf:syncMeta', (_e, bookId: string, pageCount: number, encrypted: boolean) =>
+    pdf.syncPdfMeta(bookId, pageCount, encrypted)
+  )
+  ipcMain.handle('pdf:range', (_e, bookId: string, begin: number, end: number) =>
+    pdf.readPdfRange(bookId, begin, end)
+  )
+  ipcMain.handle('pdf:saveProgress', (_e, conversationId: string, progress: PdfProgress) =>
+    pdf.savePdfProgress(conversationId, progress)
+  )
+  ipcMain.handle(
+    'pdf:saveBookmarks',
+    (_e, conversationId: string, bookmarks: PdfBookmark[]) =>
+      pdf.savePdfBookmarks(conversationId, Array.isArray(bookmarks) ? bookmarks : [])
+  )
+  ipcMain.handle('pdf:thumbnail', (_e, bookId: string) => pdf.getPdfThumbnail(bookId))
+  ipcMain.handle('pdf:saveThumbnail', (_e, bookId: string, dataUrl: string) =>
+    pdf.savePdfThumbnail(bookId, dataUrl)
+  )
 
   ipcMain.handle('projects:list', () => repo.listProjects())
   ipcMain.handle('projects:create', (_e, name: string) => repo.createProject(name ?? ''))

@@ -116,6 +116,12 @@ export const useLibraryStore = defineStore('library', () => {
     return text
   }
 
+  function applyBook(book: Book): void {
+    const index = books.value.findIndex((item) => item.id === book.id)
+    if (index >= 0) books.value.splice(index, 1, book)
+    else books.value.unshift(book)
+  }
+
   function applyConversation(conversation: Conversation): void {
     const index = conversations.value.findIndex((item) => item.id === conversation.id)
     if (index >= 0) conversations.value.splice(index, 1, conversation)
@@ -243,6 +249,7 @@ export const useLibraryStore = defineStore('library', () => {
     refreshProjects,
     refreshAll,
     setActive,
+    applyBook,
     applyConversation,
     importPaths,
     createConversation,

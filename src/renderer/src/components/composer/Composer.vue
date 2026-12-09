@@ -52,14 +52,18 @@ watch(
 const busy = computed(() => chat.status !== 'idle')
 const conv = computed(() => library.activeConversation)
 const isDraft = computed(() => library.isDraft)
-const canAct = computed(() => !!conv.value)
+const isPdf = computed(() => conv.value?.bookFormat === 'pdf')
+const canAct = computed(() => !!conv.value && !isPdf.value)
 const bookEnd = computed(() => chat.bookEnd && canAct.value)
 const currentProject = computed(() => library.currentProject)
-const placeholder = computed(() =>
-  props.reading ? COPY.reading.composerPlaceholder : COPY.composer.placeholder
-)
+const placeholder = computed(() => {
+  if (props.reading) return COPY.reading.composerPlaceholder
+  if (isPdf.value) return COPY.pdf.chatUnavailable
+  return COPY.composer.placeholder
+})
 
 const sendTip = computed(() => {
+  if (isPdf.value) return COPY.pdf.chatUnavailable
   if (isDraft.value) return COPY.composer.draftSendHint
   return bookEnd.value ? COPY.composer.bookEnd : COPY.composer.sendTip
 })
@@ -93,6 +97,10 @@ function handleInput(): void {
 
 async function submit(allowEmpty: boolean): Promise<void> {
   if (props.reading) return
+  if (isPdf.value) {
+    ui.toast(COPY.pdf.chatUnavailable)
+    return
+  }
   if (chat.status !== 'idle') return
   if (isDraft.value) {
     ui.toast(COPY.composer.draftSendHint)
@@ -569,7 +577,7 @@ onBeforeUnmount(() => {
         rows="1"
         spellcheck="false"
         :placeholder="placeholder"
-        :disabled="reading"
+        :disabled="reading || isPdf"
         @input="handleInput"
         @keydown="onKeydown"
         @compositionstart="composing = true"
@@ -589,7 +597,7 @@ onBeforeUnmount(() => {
           ref="tocBtn"
           class="round-btn"
           :class="{ on: tocOpen }"
-          :disabled="!canAct || reading"
+          :disabled="!canAct || reading || isPdf"
           :aria-label="COPY.toc.button"
           :aria-expanded="tocOpen"
           v-tip="COPY.toc.button"
@@ -615,11 +623,11 @@ onBeforeUnmount(() => {
 
         <button
           class="send-btn"
-          :class="{ stop: busy, disabled: reading || (!busy && (!canAct || bookEnd)) }"
+          :class="{ stop: busy, disabled: reading || isPdf || (!busy && (!canAct || bookEnd)) }"
           :aria-label="busy ? COPY.composer.stop : COPY.composer.send"
           :title="busy ? COPY.composer.stop : sendTip"
           v-tip="busy ? COPY.composer.stopTip : sendTip"
-          :disabled="reading || (!busy && (!canAct || bookEnd))"
+          :disabled="reading || isPdf || (!busy && (!canAct || bookEnd))"
           data-send
           @click="onButton"
         >
