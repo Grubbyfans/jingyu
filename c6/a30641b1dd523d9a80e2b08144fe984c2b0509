@@ -1,0 +1,14 @@
+.gitignore
+  h_7f20b2a03eb3b6 9-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c6a30641b1dd523d9a80e2b08144fe984c2b0509",
+  "prompts": {},
+  "humans": {
+    "h_7f20b2a03eb3b6": {
+      "author": "周康 <1412873631@qq.com>"
+    }
+  }
+}
