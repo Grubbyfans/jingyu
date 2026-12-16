@@ -200,16 +200,26 @@ npm run dist:dir   # 仅生成 release/mac-arm64/JingYu.app
 ### 自测
 
 ```bash
-npm run samples    # 在 /tmp/jingyu-samples 生成 UTF-8 / GBK TXT 与 EPUB 样书
+npm run samples    # 在临时目录生成 UTF-8 / GBK TXT、多级目录 EPUB 与 1000 章长卷 EPUB 样书（可用参数或 E2E_SAMPLES 指定目录）
 npm run selftest   # 编码识别、EPUB 目录 / 锚点、TXT 章节识别、虚拟章节、分块边界断言，以及 MOBI / AZW3 真实样书回归（存在时）
-npm run e2e        # 真实 Electron + 隔离数据目录，驱动目录面板并截图
-npm run e2e:mobi   # 真实 Electron 导入 MOBI / AZW3 样书，校验目录映射、跳转与截图（需 /Users/zhou/book 下对应样书）
-npm run e2e:pdf    # PDF 原版阅读回归
+npm run e2e        # 旧聊天 / 目录 / 历史保留回归（隔离数据目录，自动生成核心样本；真实长篇存在时一并回归）
+npm run e2e:mobi   # MOBI / AZW3 目录映射与跳转（缺少外部样书时清晰 SKIP 并退出 0）
+npm run e2e:pdf    # PDF 原版阅读回归（缺少外部 PDF 时清晰 SKIP 并退出 0）
 npm run e2e:render # 隐藏渲染窗口专项：矢量插图 / 公式 / 表格 / 旋转 / CropBox / 崩溃恢复 / 内存 / EPUB
-npm run fixtures:render  # 生成确定性矢量测试样本到 fixtures/（可选，e2e:render 会自动生成）
+npm run e2e:reflow # PDF 重排 / OCR 端到端（可用 E2E_PDF 指定真实 PDF；缺失时回退到自动生成的 60 页确定性 PDF）
+npm run e2e:reflow:crash # 重排任务崩溃恢复两阶段回归（同样支持生成 PDF 回退）
+npm run fixtures:render  # 生成确定性矢量测试样本（e2e:render 会自动生成）
 ```
 
-``npm run e2e`` 使用系统临时目录下的 `jingyu-e2e` 作为隔离数据目录（可用 `E2E_DIR` 覆盖），导入 `scripts/make-samples.cjs` 生成的样书；若本机存在 `~/book` 下的《遮天》EPUB 与《完美世界》TXT 也会一并导入，用于长篇回归。除目录与跳转外，本版还覆盖新聊天草稿、草稿选书落库、项目继承、拖拽归类、项目选择器与历史保留整理。截图写入 `docs/screenshots/v0.5/`。运行前请确认这两本测试书路径存在，或按需修改 `scripts/e2e.cjs` 顶部的路径常量。
+测试说明：
+
+- 所有 Electron E2E 均通过 `app.setPath('userData', ...)` 使用系统临时目录隔离，默认退出时清理临时数据目录（排查时可设 `E2E_KEEP=1` 保留），不会读写真实用户数据目录 `~/Library/Application Support/JingYu`。
+- `scripts/make-samples.cjs` 可重复生成核心样书；`npm run e2e` 每次会自动重建样本。生成的长卷 EPUB（1000 章）用于替代缺失的真实长篇回归核心路径（流式开始/结束、停止、章节跳转、历史保留、沉浸阅读），真实《遮天》EPUB / 《完美世界》TXT 缺失时对应断言标记为 skip 并说明原因；可用 `E2E_REAL_EPUB`、`E2E_REAL_TXT` 指定路径。
+- `npm run e2e:mobi` 默认依赖 `/Users/zhou/book` 下的 MOBI / AZW3 样书，可通过 `E2E_MOBI`、`E2E_AZW3` 覆盖；缺失时输出 SKIP 说明并以 0 退出。`npm run e2e:pdf` 缺失默认 PDF 时同样 skip，可通过 `E2E_PDF` 指定。
+- `npm run e2e:reflow` / `npm run e2e:reflow:crash` 默认优先使用 `E2E_PDF` 或 `/Users/zhou/book` 下的真实扫描 PDF；若两者都不存在会明确提示并回退到自动生成的 60 页文本 + 矢量图 PDF。设置 `E2E_REFLOW_SAMPLE=fixture` 可强制使用生成样本；数据目录可用 `E2E_REFLOW_DIR` / `E2E_REFLOW_CRASH_DIR` 覆盖。
+- `npm run e2e:render` 需要系统 `node` 生成 fixtures（可用 `NODE_BIN` 指定），EPUBCheck 校验依赖 `/opt/homebrew/bin/epubcheck`（可选外部工具，未安装时对应断言会失败）。
+- 截图写入 `docs/screenshots/`（已在 `.gitignore` 中忽略）；运行测试后 `git status` 不应出现被跟踪产物变化。
+
 
 ## 使用说明
 
@@ -268,7 +278,6 @@ npm run fixtures:render  # 生成确定性矢量测试样本到 fixtures/（可�
 - 异常回退：损坏 PDF 安全拒绝；OCR 模型缺失与目录不可写时任务失败但保留上一有效产物；加密 PDF 被权限保护拦截。
 - 真实样本 E2E（`scripts/e2e-reflow.cjs`）：37/37 通过；崩溃恢复 E2E 通过；`e2e:pdf` 与 `e2e:mobi` 通过。
 - 安装包实际运行：`release/mac-arm64/JingYu.app` 内完成 6 页矢量任务，7 张图片全部有效，证明自定义协议、PDF.js Worker、标准字体与渲染入口在正式包内正常；DMG 约 207 MB，解包应用约 537 MB。
-- 说明：`scripts/e2e.cjs` 仍使用 V0.5 的 `.send-btn.stop` 选择器，V0.6 界面重构后该选择器不存在，脚本在聊天流式断言处失败；属于既有测试脚本未同步 UI 的维护问题，与渲染改动无关。
 
 - `npm run typecheck`：通过，主进程与渲染进程 0 错误。
 - `npm run build`：通过，生成主进程、preload 与渲染产物。

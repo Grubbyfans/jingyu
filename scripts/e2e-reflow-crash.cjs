@@ -6,17 +6,45 @@ const { app } = require('electron')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const { writeReflowFallbackPdf } = require('./make-vector-pdf.cjs')
 
 const projectDir = path.join(__dirname, '..')
-const userData = path.join(os.tmpdir(), 'jingyu-e2e-reflow-crash')
-const pdfPath =
+const userData =
+  process.env.E2E_REFLOW_CRASH_DIR || path.join(os.tmpdir(), 'jingyu-e2e-reflow-crash')
+const realPdfPath =
   process.env.E2E_PDF ||
   '/Users/zhou/book/毛泽东书信、言论选（苏联解密档案部分）_毛泽东_zhelper-search.pdf'
+const fixturePdfPath = path.join(os.tmpdir(), 'jingyu-e2e-reflow-crash-fallback.pdf')
 const phase = process.env.CRASH_PHASE === 'resume' ? 'resume' : 'start'
+
+function resolvePdf() {
+  if ((process.env.E2E_REFLOW_SAMPLE || 'auto').toLowerCase() === 'fixture') {
+    writeReflowFallbackPdf(fixturePdfPath)
+    return { pdfPath: fixturePdfPath, generated: true }
+  }
+  if (fs.existsSync(realPdfPath)) return { pdfPath: realPdfPath, generated: false }
+  console.log(
+    `[e2e-reflow-crash] SKIP real PDF sample (not found: ${realPdfPath}); using generated fixture PDF`
+  )
+  writeReflowFallbackPdf(fixturePdfPath)
+  return { pdfPath: fixturePdfPath, generated: true }
+}
+
+const { pdfPath, generated: generatedPdf } = resolvePdf()
 
 if (phase === 'start' && fs.existsSync(userData)) fs.rmSync(userData, { recursive: true, force: true })
 fs.mkdirSync(userData, { recursive: true })
 app.setPath('userData', userData)
+
+function cleanup() {
+  if (phase !== 'resume' || process.env.E2E_KEEP === '1') return
+  try {
+    fs.rmSync(userData, { recursive: true, force: true })
+    if (generatedPdf) fs.rmSync(fixturePdfPath, { force: true })
+  } catch {
+    /* ignore */
+  }
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -94,13 +122,23 @@ app.on('browser-window-created', (_event, win) => {
     } catch (error) {
       console.error('CRASH E2E ERROR', error)
     }
-    if (code === 0 && phase === 'resume') setTimeout(() => app.exit(0), 500)
-    else if (code !== 0) setTimeout(() => app.exit(1), 500)
+    if (code === 0 && phase === 'resume') {
+      setTimeout(() => {
+        cleanup()
+        app.exit(0)
+      }, 500)
+    } else if (code !== 0) {
+      setTimeout(() => {
+        cleanup()
+        app.exit(1)
+      }, 500)
+    }
   })
 })
 
 process.on('uncaughtException', (error) => {
   console.error('UNCAUGHT', error)
+  cleanup()
   app.exit(1)
 })
 

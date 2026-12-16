@@ -11,13 +11,33 @@ const path = require('path')
 const projectDir = path.join(__dirname, '..')
 const shotsDir = path.join(projectDir, 'docs', 'screenshots', 'mobi')
 const userData = process.env.E2E_DIR || path.join(os.tmpdir(), 'jingyu-e2e-mobi')
-const mobi = '/Users/zhou/book/唐诗三百首_顾青编注_zhelper-search.mobi'
-const azw3 = '/Users/zhou/book/魔兽世界官方作品全集（剧情小说 编年史 全26册）_公众号：三秋君_zhelper-search.azw3'
+const mobi =
+  process.env.E2E_MOBI || '/Users/zhou/book/唐诗三百首_顾青编注_zhelper-search.mobi'
+const azw3 =
+  process.env.E2E_AZW3 ||
+  '/Users/zhou/book/魔兽世界官方作品全集（剧情小说 编年史 全26册）_公众号：三秋君_zhelper-search.azw3'
+const missing = [mobi, azw3].filter((file) => !fs.existsSync(file))
+
+if (missing.length > 0) {
+  console.log('SKIP MOBI E2E: 缺少外部 MOBI / AZW3 样书，未执行导入与目录回归：')
+  for (const file of missing) console.log(`  - ${file}`)
+  console.log('可通过 E2E_MOBI / E2E_AZW3 环境变量指定本地样书路径后重新运行。')
+  process.exit(0)
+}
 
 if (fs.existsSync(userData)) fs.rmSync(userData, { recursive: true, force: true })
 fs.mkdirSync(userData, { recursive: true })
 fs.mkdirSync(shotsDir, { recursive: true })
 app.setPath('userData', userData)
+
+function cleanup() {
+  if (process.env.E2E_KEEP === '1') return
+  try {
+    fs.rmSync(userData, { recursive: true, force: true })
+  } catch {
+    /* ignore */
+  }
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const js = (win, code) => win.webContents.executeJavaScript(code, true)
@@ -127,12 +147,16 @@ app.on('browser-window-created', (_event, win) => {
       console.error('MOBI E2E ERROR', error)
       code = 1
     }
-    setTimeout(() => app.exit(code), 500)
+    setTimeout(() => {
+      cleanup()
+      app.exit(code)
+    }, 500)
   })
 })
 
 process.on('uncaughtException', (error) => {
   console.error('UNCAUGHT', error)
+  cleanup()
   app.exit(1)
 })
 

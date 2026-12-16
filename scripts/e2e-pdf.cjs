@@ -13,10 +13,26 @@ const pdfPath =
   process.env.E2E_PDF ||
   '/Users/zhou/book/毛泽东书信、言论选（苏联解密档案部分）_毛泽东_zhelper-search.pdf'
 
+if (!fs.existsSync(pdfPath)) {
+  console.log('SKIP PDF E2E: 缺少外部 PDF 样本，未执行原版阅读回归：')
+  console.log(`  - ${pdfPath}`)
+  console.log('可通过 E2E_PDF 环境变量指定本地 PDF 路径后重新运行。')
+  process.exit(0)
+}
+
 if (fs.existsSync(userData)) fs.rmSync(userData, { recursive: true, force: true })
 fs.mkdirSync(userData, { recursive: true })
 fs.mkdirSync(shotsDir, { recursive: true })
 app.setPath('userData', userData)
+
+function cleanup() {
+  if (process.env.E2E_KEEP === '1') return
+  try {
+    fs.rmSync(userData, { recursive: true, force: true })
+  } catch {
+    /* ignore */
+  }
+}
 
 const results = []
 function check(name, ok, detail = '') {
@@ -494,12 +510,16 @@ app.on('browser-window-created', (_event, win) => {
       }
       code = 1
     }
-    setTimeout(() => app.exit(code === 0 ? 0 : 1), 500)
+    setTimeout(() => {
+      cleanup()
+      app.exit(code === 0 ? 0 : 1)
+    }, 500)
   })
 })
 
 process.on('uncaughtException', (error) => {
   console.error('UNCAUGHT', error)
+  cleanup()
   app.exit(1)
 })
 

@@ -7,18 +7,49 @@ const { app } = require('electron')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const { writeReflowFallbackPdf } = require('./make-vector-pdf.cjs')
 
 const projectDir = path.join(__dirname, '..')
 const shotsDir = path.join(projectDir, 'docs', 'screenshots', 'v0.6-reflow')
 const userData = process.env.E2E_REFLOW_DIR || path.join(os.tmpdir(), 'jingyu-e2e-reflow')
-const pdfPath =
+const realPdfPath =
   process.env.E2E_PDF ||
   '/Users/zhou/book/毛泽东书信、言论选（苏联解密档案部分）_毛泽东_zhelper-search.pdf'
+const fixturePdfPath = path.join(os.tmpdir(), 'jingyu-e2e-reflow-fallback.pdf')
+const sampleMode = (process.env.E2E_REFLOW_SAMPLE || 'auto').toLowerCase()
+
+function resolvePdf() {
+  if (sampleMode === 'fixture') {
+    writeReflowFallbackPdf(fixturePdfPath)
+    console.log(`[e2e-reflow] using generated fixture PDF: ${fixturePdfPath}`)
+    return { pdfPath: fixturePdfPath, generated: true }
+  }
+  if (fs.existsSync(realPdfPath)) {
+    return { pdfPath: realPdfPath, generated: false }
+  }
+  console.log(
+    `[e2e-reflow] SKIP real PDF sample (not found: ${realPdfPath}); falling back to generated fixture PDF`
+  )
+  writeReflowFallbackPdf(fixturePdfPath)
+  return { pdfPath: fixturePdfPath, generated: true }
+}
+
+const { pdfPath, generated: generatedPdf } = resolvePdf()
 
 if (fs.existsSync(userData)) fs.rmSync(userData, { recursive: true, force: true })
 fs.mkdirSync(userData, { recursive: true })
 fs.mkdirSync(shotsDir, { recursive: true })
 app.setPath('userData', userData)
+
+function cleanup() {
+  if (process.env.E2E_KEEP === '1') return
+  try {
+    fs.rmSync(userData, { recursive: true, force: true })
+    if (generatedPdf) fs.rmSync(fixturePdfPath, { force: true })
+  } catch {
+    /* ignore */
+  }
+}
 
 const results = []
 function check(name, ok, detail = '') {
@@ -201,7 +232,7 @@ async function main(win) {
   // 3. 目录 / 搜索 / 书签
   await js(win, `document.querySelector('[data-reflow-outline]').click()`)
   await waitFor(win, '!!document.querySelector(".rf-panel")', 5000, 'outline panel')
-  const outline = await js(win, `document.querySelectorAll('.rf-outline-item').length`)
+  const outline = await js(win, `document.querySelectorAll('.rf-outline-row').length`)
   check('outline lists chapters', outline > 0, String(outline))
   await shot(win, 'reflow-outline')
   await js(win, `document.querySelector('.rf-close').click()`)
@@ -375,6 +406,7 @@ async function main(win) {
     JSON.stringify({
       userData,
       shotsDir,
+      pdf: generatedPdf ? 'generated-fixture' : 'external-sample',
       bookId: book.id,
       conversationId: conv.id,
       pages: book.pageCount,
@@ -402,12 +434,16 @@ app.on('browser-window-created', (_event, win) => {
       }
       code = 1
     }
-    setTimeout(() => app.exit(code === 0 ? 0 : 1), 800)
+    setTimeout(() => {
+      cleanup()
+      app.exit(code === 0 ? 0 : 1)
+    }, 800)
   })
 })
 
 process.on('uncaughtException', (error) => {
   console.error('UNCAUGHT', error)
+  cleanup()
   app.exit(1)
 })
 

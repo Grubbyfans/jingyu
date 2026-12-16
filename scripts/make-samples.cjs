@@ -3,7 +3,7 @@ const path = require('path')
 const JSZip = require(path.join(__dirname, '..', 'node_modules', 'jszip'))
 const iconv = require(path.join(__dirname, '..', 'node_modules', 'iconv-lite'))
 
-const outDir = '/tmp/jingyu-samples'
+const outDir = process.argv[2] || process.env.E2E_SAMPLES || '/tmp/jingyu-samples'
 fs.mkdirSync(outDir, { recursive: true })
 
 const chapters = [
@@ -211,8 +211,86 @@ async function makeMultiTocEpub() {
   fs.writeFileSync(path.join(outDir, '多级目录.epub'), buf)
 }
 
+async function makeLongEpub() {
+  const zip = new JSZip()
+  const chapterCount = 999
+  zip.file('mimetype', 'application/epub+zip')
+  zip.file(
+    'META-INF/container.xml',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>`
+  )
+  const items = []
+  const spine = []
+  const navPoints = []
+  const entries = [{ id: 'preface', title: '序', paras: ['故事从一场清晨的薄雾开始。', '山路上没有人，只有风从松林间穿过。', '他把行囊放在石阶旁，抬头望向远处的山脊。'] }]
+  for (let n = 1; n <= chapterCount; n++) {
+    const paras = []
+    for (let p = 1; p <= 8; p++) {
+      paras.push(
+        `这是长卷第 ${n} 章的第 ${p} 段正文。雾气沿着山坡缓慢移动，远处的树影在光线里轻轻摇晃，他沿着旧路继续向前，把沿途看见的石头、溪流和屋檐都记在心里。`
+      )
+    }
+    entries.push({ id: `ch${n}`, title: `第${n}章 章节${n}`, paras })
+  }
+  entries.forEach((entry, i) => {
+    const href = `text/${entry.id}.xhtml`
+    items.push(`<item id="${entry.id}" href="${href}" media-type="application/xhtml+xml"/>`)
+    spine.push(`<itemref idref="${entry.id}"/>`)
+    navPoints.push(
+      `<navPoint id="np${i + 1}" playOrder="${i + 1}"><navLabel><text>${entry.title}</text></navLabel><content src="${href}"/></navPoint>`
+    )
+    const body = entry.paras.map((p) => `<p>${p}</p>`).join('\n      ')
+    zip.file(
+      `OEBPS/${href}`,
+      `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${entry.title}</title></head>
+<body><h2>${entry.title}</h2>
+      ${body}
+</body></html>`
+    )
+  })
+  zip.file(
+    'OEBPS/content.opf',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="bid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>长卷测试</dc:title>
+    <dc:creator>测试作者</dc:creator>
+    <dc:identifier id="bid">urn:uuid:jingyu-long</dc:identifier>
+    <dc:language>zh-CN</dc:language>
+  </metadata>
+  <manifest>
+    ${items.join('\n    ')}
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+  </manifest>
+  <spine toc="ncx">
+    ${spine.join('\n    ')}
+  </spine>
+</package>`
+  )
+  zip.file(
+    'OEBPS/toc.ncx',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <head><meta name="dtb:uid" content="urn:uuid:jingyu-long"/></head>
+  <docTitle><text>长卷测试</text></docTitle>
+  <navMap>
+    ${navPoints.join('\n    ')}
+  </navMap>
+</ncx>`
+  )
+  const buf = await zip.generateAsync({ type: 'nodebuffer' })
+  fs.writeFileSync(path.join(outDir, '长卷测试.epub'), buf)
+}
+
 makeEpub()
   .then(makeMultiTocEpub)
+  .then(makeLongEpub)
   .then(() => {
     console.log('samples written to', outDir)
     console.log(fs.readdirSync(outDir))

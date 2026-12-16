@@ -24,6 +24,8 @@
     "e2e:mobi": "electron-vite build && electron scripts/e2e-mobi.cjs",
     "e2e:pdf": "electron-vite build && electron scripts/e2e-pdf.cjs",
     "e2e:render": "electron-vite build && electron scripts/e2e-render.cjs",
+    "e2e:reflow": "electron-vite build && electron scripts/e2e-reflow.cjs",
+    "e2e:reflow:crash": "electron-vite build && node scripts/run-e2e-reflow-crash.cjs",
     "fixtures:render": "node scripts/make-vector-pdf.cjs"
   },
   "dependencies": {

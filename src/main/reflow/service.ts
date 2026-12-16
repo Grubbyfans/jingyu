@@ -1141,15 +1141,12 @@ async function runJob(
 
       const active = await ensureWorker()
       try {
-        const record = commitRecord(
-          page,
-          await extractRecord(active, page, plan?.needsOcr ?? false),
-          existingPage
-        )
+        const rawRecord = await extractRecord(active, page, plan?.needsOcr ?? false)
+        const record = commitRecord(page, rawRecord, existingPage)
         job.processed++
         job.cursor = page + 1
         if (record.source === 'ocr') job.ocrPages++
-        if (record.source === 'failed') {
+        if (rawRecord.source === 'failed') {
           job.failedPages++
           consecutiveFailures++
         } else {
@@ -1183,14 +1180,11 @@ async function runJob(
         await new Promise((resolve) => setTimeout(resolve, 500))
         try {
           const retry = await ensureWorker()
-          const record = commitRecord(
-            page,
-            await extractRecord(retry, page, plan?.needsOcr ?? false),
-            existingPage
-          )
+          const rawRecord = await extractRecord(retry, page, plan?.needsOcr ?? false)
+          const record = commitRecord(page, rawRecord, existingPage)
           job.processed++
           job.cursor = page + 1
-          if (record.source === 'failed') {
+          if (rawRecord.source === 'failed') {
             job.failedPages++
             consecutiveFailures++
           } else {
@@ -1200,7 +1194,7 @@ async function runJob(
           reflowRepo.updateJob(job)
           emitStatus(bookId)
         } catch {
-          const preserved = commitRecord(
+          commitRecord(
             page,
             {
               page,
@@ -1217,12 +1211,8 @@ async function runJob(
           )
           job.processed++
           job.cursor = page + 1
-          if (preserved.source === 'failed') {
-            job.failedPages++
-            consecutiveFailures++
-          } else {
-            consecutiveFailures = 0
-          }
+          job.failedPages++
+          consecutiveFailures++
           reflowRepo.updateJob(job)
           emitStatus(bookId)
           if (consecutiveFailures >= REFLOW_MAX_CONSECUTIVE_FAILURES) {

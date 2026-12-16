@@ -291,4 +291,47 @@ function generate() {
   console.log(JSON.stringify({ dir: outDir, files: [main, memory, corrupt] }, null, 2))
 }
 
-generate()
+function reflowFallbackPages(count = 60) {
+  const pages = []
+  for (let i = 0; i < count; i++) {
+    const parts = []
+    if (i % 3 === 0) {
+      parts.push(text(72, 695, 18, `Chapter ${Math.floor(i / 3) + 1} Fixture`))
+    }
+    parts.push(
+      paragraph(72, 650, [
+        `Sample text for the reflow regression fixture on page ${i + 1}.`,
+        'This deterministic paragraph is extracted by the text layer.',
+        'It contains ordinary sentences for line grouping checks.',
+        'The final line ends with a period.'
+      ])
+    )
+    parts.push(
+      paragraph(72, 560, [
+        `Second paragraph on fixture page ${i + 1} keeps the reading order clear.`,
+        'Words stay inside the page margins and never touch decorations.',
+        'Search checks pick a short keyword from the first paragraph.'
+      ])
+    )
+    parts.push(vectorFigure(175, 310))
+    parts.push(
+      paragraph(72, 230, [
+        'The vector chart above must be rasterized as a page image region.',
+        'Body text below the chart remains available for reflow reading.',
+        'Each page repeats the same structure with a different page number.'
+      ])
+    )
+    pages.push({ content: parts.join('\n'), width: 612, height: 792 })
+  }
+  return pages
+}
+
+function writeReflowFallbackPdf(filePath, count = 60) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true })
+  fs.writeFileSync(filePath, makePdf(reflowFallbackPages(count)))
+  return filePath
+}
+
+if (require.main === module) generate()
+
+module.exports = { makePdf, generate, reflowFallbackPages, writeReflowFallbackPdf }

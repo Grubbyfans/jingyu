@@ -19,6 +19,15 @@ if (fs.existsSync(userData)) fs.rmSync(userData, { recursive: true, force: true 
 fs.mkdirSync(userData, { recursive: true })
 app.setPath('userData', userData)
 
+function cleanup() {
+  if (process.env.E2E_KEEP === '1') return
+  try {
+    fs.rmSync(userData, { recursive: true, force: true })
+  } catch {
+    /* ignore */
+  }
+}
+
 const results = []
 function check(name, ok, detail = '') {
   results.push({ name, ok, detail })
@@ -445,12 +454,16 @@ app.on('browser-window-created', (_event, win) => {
       console.error('RENDER E2E ERROR', error)
       code = 1
     }
-    setTimeout(() => app.exit(code === 0 ? 0 : 1), 800)
+    setTimeout(() => {
+      cleanup()
+      app.exit(code === 0 ? 0 : 1)
+    }, 800)
   })
 })
 
 process.on('uncaughtException', (error) => {
   console.error('UNCAUGHT', error)
+  cleanup()
   app.exit(1)
 })
 

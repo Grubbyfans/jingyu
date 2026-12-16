@@ -6,23 +6,46 @@ const { app, BrowserWindow } = require('electron')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const { execFileSync } = require('child_process')
 
 const projectDir = path.join(__dirname, '..')
 const shotsDir = path.join(projectDir, 'docs', 'screenshots', 'v0.5')
 const userData = process.env.E2E_DIR || path.join(os.tmpdir(), 'jingyu-e2e')
-const samples = '/tmp/jingyu-samples'
-const realEpub = '/Users/zhou/book/《遮天》（精校版全本） (辰东 [辰东]) (z-lib.org).epub'
-const realTxt = '/Users/zhou/book/《完美世界》作者：辰东.txt'
+const samples = process.env.E2E_SAMPLES || path.join(os.tmpdir(), 'jingyu-samples')
+const realEpub =
+  process.env.E2E_REAL_EPUB || '/Users/zhou/book/《遮天》（精校版全本） (辰东 [辰东]) (z-lib.org).epub'
+const realTxt = process.env.E2E_REAL_TXT || '/Users/zhou/book/《完美世界》作者：辰东.txt'
+
+function ensureSamples() {
+  execFileSync(process.env.NODE_BIN || 'node', [path.join(__dirname, 'make-samples.cjs'), samples], {
+    stdio: 'inherit'
+  })
+}
+
+ensureSamples()
 
 if (fs.existsSync(userData)) fs.rmSync(userData, { recursive: true, force: true })
 fs.mkdirSync(userData, { recursive: true })
 fs.mkdirSync(shotsDir, { recursive: true })
 app.setPath('userData', userData)
 
+function cleanup() {
+  if (process.env.E2E_KEEP === '1') return
+  try {
+    fs.rmSync(userData, { recursive: true, force: true })
+  } catch {
+    /* ignore */
+  }
+}
+
 const results = []
 function check(name, ok, detail = '') {
   results.push({ name, ok, detail })
   console.log(`${ok ? '  ok ' : 'FAIL '} ${name}${detail ? ` :: ${detail}` : ''}`)
+}
+function skip(name, reason) {
+  results.push({ name, ok: true, skipped: true, detail: reason })
+  console.log(`  skip ${name} :: ${reason}`)
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -89,15 +112,16 @@ async function main(win) {
   await waitFor(win, '!!document.querySelector(".composer-input")', 20000, 'composer mounted')
   await sleep(600)
 
+  const hasRealEpub = fs.existsSync(realEpub)
+  const hasRealTxt = fs.existsSync(realTxt)
+  const primaryPath = hasRealEpub ? realEpub : path.join(samples, '长卷测试.epub')
+  const primaryKeyword = hasRealEpub ? '遮天' : '长卷测试'
+  const importPaths = [path.join(samples, '多级目录.epub'), path.join(samples, '山中记.epub'), primaryPath]
+  if (hasRealTxt) importPaths.push(realTxt)
   const importResult = await js(
     win,
     `(async()=>{
-      const paths = ${JSON.stringify([
-        path.join(samples, '多级目录.epub'),
-        path.join(samples, '山中记.epub'),
-        realEpub,
-        realTxt
-      ].filter((p) => fs.existsSync(p)))};
+      const paths = ${JSON.stringify(importPaths)};
       return window.api.library.importPaths(paths);
     })()`
   )
@@ -105,17 +129,28 @@ async function main(win) {
 
   const byTitle = {}
   for (const item of importResult.results) byTitle[item.book.title] = item
-  const zhe = byTitle['《遮天》（精校版全本）']
+  const zhe = hasRealEpub ? byTitle['《遮天》（精校版全本）'] : byTitle['长卷测试']
   const multi = byTitle['多级目录']
-  const wan = Object.values(byTitle).find((item) => item.book.title.includes('完美世界'))
-  check('遮天 imported', !!zhe, Object.keys(byTitle).join('|'))
-  check('完美世界 imported', !!wan, Object.keys(byTitle).join('|'))
+  const wan = hasRealTxt
+    ? Object.values(byTitle).find((item) => item.book.title.includes('完美世界'))
+    : null
+  if (hasRealEpub) {
+    check('遮天 imported', !!zhe, Object.keys(byTitle).join('|'))
+  } else {
+    skip('遮天 imported', `缺少外部样书 ${realEpub}，改用生成的长卷测试 EPUB`)
+  }
+  if (hasRealTxt) {
+    check('完美世界 imported', !!wan, Object.keys(byTitle).join('|'))
+  } else {
+    skip('完美世界 imported', `缺少外部样书 ${realTxt}`)
+  }
   check('multi-toc imported', !!multi, Object.keys(byTitle).join('|'))
-  if (!zhe || !multi || !wan) throw new Error('missing required books')
+  check('primary book imported', !!zhe, Object.keys(byTitle).join('|'))
+  if (!zhe || !multi) throw new Error('missing required books')
 
   const zheConv = await js(
     win,
-    `window.api.conversations.create(${JSON.stringify(zhe.book.id)}, '遮天会话')`
+    `window.api.conversations.create(${JSON.stringify(zhe.book.id)}, '主测试会话')`
   )
   const multiConv = await js(
     win,
@@ -128,16 +163,28 @@ async function main(win) {
     `window.api.conversations.moveToProject(${JSON.stringify(zheConv.id)}, ${JSON.stringify(project.id)})`
   )
 
-  const wanToc = await js(win, `window.api.library.toc(${JSON.stringify(wan.book.id)})`)
-  check('完美世界 toc count', wanToc.length === 2012, String(wanToc.length))
-  check(
-    '完美世界 no prose titles',
-    wanToc.every((e) => !/[。！？；，、…]/.test(e.title) && !/回(?=合)/.test(e.title)),
-    ''
-  )
+  if (wan) {
+    const wanToc = await js(win, `window.api.library.toc(${JSON.stringify(wan.book.id)})`)
+    check('完美世界 toc count', wanToc.length === 2012, String(wanToc.length))
+    check(
+      '完美世界 no prose titles',
+      wanToc.every((e) => !/[。！？；，、…]/.test(e.title) && !/回(?=合)/.test(e.title)),
+      ''
+    )
+  } else {
+    skip('完美世界 toc count', '缺少外部 TXT 样书')
+    skip('完美世界 no prose titles', '缺少外部 TXT 样书')
+  }
   const zheToc = await js(win, `window.api.library.toc(${JSON.stringify(zhe.book.id)})`)
-  check('遮天 epub toc count', zheToc.length === 1822, String(zheToc.length))
-  check('遮天 toc has no toc page', !zheToc.some((e) => e.title === '目录'), '')
+  if (hasRealEpub) {
+    check('遮天 epub toc count', zheToc.length === 1822, String(zheToc.length))
+    check('遮天 toc has no toc page', !zheToc.some((e) => e.title === '目录'), '')
+  } else {
+    skip('遮天 epub toc count', `使用生成的长卷样本（${zheToc.length} 章）`)
+    skip('遮天 toc has no toc page', '使用生成的长卷样本')
+  }
+  const primaryTocCount = zheToc.length
+  check('primary toc count', primaryTocCount >= 300, String(primaryTocCount))
 
   await js(
     win,
@@ -153,9 +200,9 @@ async function main(win) {
   await waitFor(win, '!!document.querySelector(".composer-input")', 20000, 'reload composer')
   await waitFor(
     win,
-    `document.querySelector('.ctx-doc-name') && document.querySelector('.ctx-doc-name').textContent.includes('遮天')`,
+    `document.querySelector('.ctx-doc-name') && document.querySelector('.ctx-doc-name').textContent.includes(${JSON.stringify(primaryKeyword)})`,
     20000,
-    '遮天 active'
+    'primary active'
   )
   await sleep(500)
 
@@ -193,7 +240,7 @@ async function main(win) {
       };
     })()`
   )
-  check('panel chapter count', /1822/.test(panelInfo.count || ''), panelInfo.count)
+  check('panel chapter count', new RegExp(String(primaryTocCount)).test(panelInfo.count || ''), panelInfo.count)
   check('page size 20', panelInfo.items === 20, String(panelInfo.items))
   check('current chapter highlighted', panelInfo.current === 1, String(panelInfo.currentText))
   check('panel fits viewport', panelInfo.height <= panelInfo.viewport, `${panelInfo.height}/${panelInfo.viewport}`)
@@ -218,7 +265,7 @@ async function main(win) {
   )
   await shot(win, 'toc-search-light')
   await js(win, `document.querySelector('.toc-clear').click()`)
-  await waitFor(win, `document.querySelector('.toc-count')?.textContent.includes('1822')`, 5000, 'search cleared')
+  await waitFor(win, `document.querySelector('.toc-count')?.textContent.includes(${JSON.stringify(String(primaryTocCount))})`, 5000, 'search cleared')
 
   // Pagination + go to page + locate
   await js(win, `document.querySelectorAll('.toc-pg')[1].click()`)
@@ -281,7 +328,7 @@ async function main(win) {
   await waitFor(win, '!!document.querySelector(".composer-input")', 20000, 'restart composer')
   await waitFor(
     win,
-    `document.querySelector('.ctx-doc-name') && document.querySelector('.ctx-doc-name').textContent.includes('遮天')`,
+    `document.querySelector('.ctx-doc-name') && document.querySelector('.ctx-doc-name').textContent.includes(${JSON.stringify(primaryKeyword)})`,
     20000,
     'restart active book'
   )
@@ -476,7 +523,7 @@ async function main(win) {
   await waitFor(win, `!!document.querySelector('.ctx-menu')`, 4000, 'draft book menu')
   await js(
     win,
-    `(()=>{const b=[...document.querySelectorAll('.ctx-menu .menu-item')].find(x=>x.textContent.includes('遮天')); if(!b) return false; b.click(); return true})()`
+    `(()=>{const b=[...document.querySelectorAll('.ctx-menu .menu-item')].find(x=>x.textContent.includes(${JSON.stringify(primaryKeyword)})); if(!b) return false; b.click(); return true})()`
   )
   await waitFor(win, `!document.querySelector('.draft-state')`, 8000, 'draft converted')
   await sleep(500)
@@ -499,7 +546,7 @@ async function main(win) {
     })()`
   )
   check('draft converts to conversation', attached.count === convCountBefore + 1, `${convCountBefore}->${attached.count}`)
-  check('attached book is 遮天', attached.bookTitle.includes('遮天'), attached.bookTitle)
+  check('attached book is primary', attached.bookTitle.includes(primaryKeyword), attached.bookTitle)
   check('attached conversation inherits project', attached.projectId === project.id, String(attached.projectId))
   check('attached conversation has independent progress', attached.chapterIndex === 0, String(attached.chapterIndex))
   check('no automatic output after attach', attached.messages === 0, String(attached.messages))
@@ -585,7 +632,7 @@ async function main(win) {
   await waitFor(win, '!!document.querySelector(".composer-input")', 20000, 'reading reload')
   await waitFor(
     win,
-    `document.querySelector('.ctx-doc-name') && document.querySelector('.ctx-doc-name').textContent.includes('遮天')`,
+    `document.querySelector('.ctx-doc-name') && document.querySelector('.ctx-doc-name').textContent.includes(${JSON.stringify(primaryKeyword)})`,
     20000,
     'reading active book'
   )
@@ -685,8 +732,9 @@ async function main(win) {
   await shot(win, 'toc-min-window-dark')
 
   const failed = results.filter((r) => !r.ok)
+  const skipped = results.filter((r) => r.skipped)
   console.log(`\n${failed.length === 0 ? 'E2E ALL PASS' : `${failed.length} E2E FAILURES`}`)
-  console.log(JSON.stringify({ userData, shotsDir, total: results.length, failed: failed.length }))
+  console.log(JSON.stringify({ userData, shotsDir, total: results.length, failed: failed.length, skipped: skipped.length }))
   return failed.length
 }
 
@@ -708,6 +756,7 @@ app.on('browser-window-created', (_event, win) => {
       code = 1
     }
     setTimeout(() => {
+      cleanup()
       app.exit(code === 0 ? 0 : 1)
     }, 400)
   })
@@ -715,6 +764,7 @@ app.on('browser-window-created', (_event, win) => {
 
 process.on('uncaughtException', (error) => {
   console.error('UNCAUGHT', error)
+  cleanup()
   app.exit(1)
 })
 
