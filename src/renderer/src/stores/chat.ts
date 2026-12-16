@@ -102,7 +102,6 @@ export const useChatStore = defineStore('chat', () => {
     messages.value = page.messages
     hasMore.value = false
     loaded.value = true
-    void window.api.conversations.touch(conversation.id)
   }
 
   async function discardTurn(convId: string, turnId: string): Promise<void> {

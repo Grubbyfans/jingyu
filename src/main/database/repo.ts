@@ -654,10 +654,6 @@ export function renameConversation(id: string, title: string): Conversation {
   return getConversation(id)
 }
 
-export function touchConversation(id: string): void {
-  getDb().prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(Date.now(), id)
-}
-
 export function deleteConversation(id: string): void {
   getDb().prepare('DELETE FROM conversations WHERE id = ?').run(id)
 }

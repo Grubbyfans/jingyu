@@ -128,7 +128,6 @@ export function registerIpc(): void {
     if (chapterIndex < 0 || chapterIndex >= total) throw new Error('章节不存在')
     return repo.jumpConversationToChapter(id, chapterIndex)
   })
-  ipcMain.handle('conversations:touch', (_e, id: string) => repo.touchConversation(id))
   ipcMain.handle('conversations:setPinned', (_e, id: string, pinned: boolean) =>
     repo.setConversationPinned(id, !!pinned)
   )

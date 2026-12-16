@@ -331,7 +331,6 @@ export interface JingyuApi {
     clearMessages(id: string): Promise<void>
     startOver(id: string): Promise<Conversation>
     jumpToChapter(id: string, chapterIndex: number): Promise<Conversation>
-    touch(id: string): Promise<void>
     setPinned(id: string, pinned: boolean): Promise<Conversation>
     setArchived(id: string, archived: boolean): Promise<Conversation>
     moveToProject(id: string, projectId: string | null): Promise<Conversation>

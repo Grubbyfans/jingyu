@@ -409,6 +409,9 @@ onBeforeUnmount(() => {
   text-align: center;
   pointer-events: none;
 }
+.conv-start .btn {
+  pointer-events: auto;
+}
 .conv-start-mark {
   width: 48px;
   height: 48px;

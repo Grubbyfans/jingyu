@@ -48,7 +48,6 @@ const api: JingyuApi = {
     startOver: (id) => ipcRenderer.invoke('conversations:startOver', id),
     jumpToChapter: (id, chapterIndex) =>
       ipcRenderer.invoke('conversations:jumpToChapter', id, chapterIndex),
-    touch: (id) => ipcRenderer.invoke('conversations:touch', id),
     setPinned: (id, pinned) => ipcRenderer.invoke('conversations:setPinned', id, pinned),
     setArchived: (id, archived) =>
       ipcRenderer.invoke('conversations:setArchived', id, archived),
