@@ -1,0 +1,20 @@
+src/main/reflow/service.ts
+  h_7f20b2a03eb3b6 1441-1445,1447
+src/renderer/src/components/reading/PdfReader.vue
+  h_7f20b2a03eb3b6 4-5,8-9,22-23,32-58,872-968,1036-1037,1069-1091,1385-1391,1399-1405,1409-1424,1474-1521
+src/renderer/src/components/reading/ReflowJobPanel.vue
+  h_7f20b2a03eb3b6 1-299
+src/shared/copy.ts
+  h_7f20b2a03eb3b6 189-327,330
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "56e2630035eccd84044e25dcea9bea7b42aa2d83",
+  "prompts": {},
+  "humans": {
+    "h_7f20b2a03eb3b6": {
+      "author": "周康 <1412873631@qq.com>"
+    }
+  }
+}
