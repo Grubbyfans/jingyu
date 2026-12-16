@@ -4,6 +4,13 @@ import { parseEpub } from '../src/main/parsers/epub'
 import { parseMobi } from '../src/main/parsers/mobi'
 import { sliceChunk, computeChunkEnd } from '../src/shared/reader'
 import { findActiveTocIndex, matchesTocQuery } from '../src/shared/toc'
+import {
+  chapterOffsetToAnchor,
+  pageToChapterOffset,
+  recoverChapters
+} from '../src/main/reflow/structure'
+import { normalizeReflowText } from '../src/main/reflow/text'
+import type { ReflowBlock, ReflowPageRecord } from '../src/shared/types'
 
 const dir = '/tmp/jingyu-samples'
 let failures = 0
@@ -121,6 +128,265 @@ function testMobiSamples() {
     }
     check('parse under 30s', Date.now() - started < 30000, `${Date.now() - started}ms`)
   }
+}
+
+function makePage(
+  page: number,
+  body: string[],
+  options: { header?: string; source?: 'text' | 'ocr' | 'failed'; error?: string; formula?: boolean } = {}
+): ReflowPageRecord {
+  const lines: ReflowPageRecord['lines'] = []
+  if (options.header) {
+    lines.push({ text: options.header, x: 0.3, y: 0.02, width: 0.4, height: 0.018, size: 9 })
+  }
+  lines.push({
+    text: String(page + 1),
+    x: 0.48,
+    y: 0.955,
+    width: 0.04,
+    height: 0.018,
+    size: 9
+  })
+  body.forEach((text, index) => {
+    const heading = /^第[0-9一二三四五六七八九十百千零〇两]+[章回篇卷部集]\s/.test(text)
+    lines.push({
+      text,
+      x: heading ? 0.35 : 0.1,
+      y: 0.16 + index * (heading ? 0.09 : 0.035),
+      width: Math.min(0.8, text.length * 0.03),
+      height: 0.026,
+      size: heading ? 18 : 12,
+      confidence: 0.98
+    })
+  })
+  return {
+    page,
+    source: options.source ?? 'text',
+    text: body.join('\n'),
+    lines,
+    images: options.formula
+      ? [
+          {
+            id: `img-${page}`,
+            page,
+            role: 'formula' as const,
+            x: 0.1,
+            y: 0.5,
+            width: 0.4,
+            height: 0.12,
+            widthPx: 640,
+            heightPx: 200,
+            file: `images/img-${page}.png`
+          }
+        ]
+      : [],
+    confidence: options.source === 'ocr' ? 0.92 : null,
+    lowConfidence: false,
+    error: options.error ?? null,
+    engine: options.source === 'ocr' ? 'ppu-paddle-ocr' : 'pdf-text'
+  }
+}
+
+function testReflowStructure() {
+  const pages: ReflowPageRecord[] = []
+  for (let page = 0; page < 8; page++) {
+    const body =
+      page === 2
+        ? ['第一章 起点', '第一章的正文内容，用于验证章节识别。']
+        : page === 3
+          ? ['这是一段跨页的正文，']
+          : page === 4
+            ? ['它在下一页继续，并在这里结束。']
+            : page === 6
+              ? ['第二章 终章', '终章正文。']
+              : [`第${page + 1}页正文内容，用于验证页眉页脚过滤。`]
+    pages.push(
+      makePage(page, body, {
+        header: '静鱼测试页眉',
+        source: page === 7 ? 'failed' : page === 5 ? 'ocr' : 'text',
+        error: page === 7 ? '模拟识别失败' : undefined,
+        formula: page === 5
+      })
+    )
+  }
+  const { chapters, stats } = recoverChapters(pages)
+  const allBlocks = chapters.flatMap((chapter) => chapter.blocks)
+  const allText = allBlocks.map((block) => block.text ?? '').join('\n')
+
+  check('reflow removes repeated headers', !allText.includes('静鱼测试页眉'), allText.slice(0, 40))
+  check(
+    'reflow removes page numbers',
+    !allBlocks.some((block) => /^\d{1,2}$/.test((block.text ?? '').trim())),
+    ''
+  )
+  check('reflow filters margins', stats.filteredMargins >= 14, String(stats.filteredMargins))
+  check('reflow detects chapters', chapters.length >= 3, chapters.map((c) => c.title).join(' | '))
+  check(
+    'reflow chapter titles',
+    chapters.some((c) => c.title.includes('第一章')) && chapters.some((c) => c.title.includes('第二章')),
+    chapters.map((c) => c.title).join(' | ')
+  )
+  check(
+    'reflow merges cross-page paragraph',
+    allText.includes('这是一段跨页的正文，它在下一页继续，并在这里结束。'),
+    allText.slice(0, 120)
+  )
+  check(
+    'reflow keeps formula image block',
+    allBlocks.some((block) => block.type === 'formula' && block.imageId === 'img-5'),
+    JSON.stringify(allBlocks.filter((b) => b.type === 'formula'))
+  )
+  const missing = allBlocks.find((block) => block.type === 'missing' && block.page === 7)
+  check('reflow keeps failed page as missing block', !!missing && /模拟识别失败/.test(missing.reason ?? ''), JSON.stringify(missing))
+
+  const flat = chapters.map((chapter) => ({ index: chapter.index, blocks: chapter.blocks }))
+  const mapped = pageToChapterOffset(flat, 4)
+  const targetChapter = chapters.find((chapter) =>
+    chapter.blocks.some((block) => block.page === 3 && block.type === 'paragraph')
+  )
+  check(
+    'reflow maps page to chapter offset',
+    !!targetChapter && mapped.chapterIndex === targetChapter.index && mapped.charOffset > 0,
+    JSON.stringify(mapped) +
+      ' / ' +
+      chapters.map((c) => c.index + ':' + c.blocks.map((b) => b.page).join(',')).join(' | ')
+  )
+  const chapter = chapters[mapped.chapterIndex]
+  const anchor = chapterOffsetToAnchor(chapter.blocks, mapped.charOffset)
+  check('reflow maps offset back to nearby page', anchor.page === 3, JSON.stringify(anchor))
+
+  const empty = recoverChapters([makePage(9, [], { source: 'failed', error: '空页' })])
+  check(
+    'reflow never silently drops empty page',
+    empty.chapters.some((c) => c.blocks.some((b) => b.type === 'missing' && b.page === 9)),
+    ''
+  )
+}
+
+function testReflowLayoutFixes() {
+  console.log('REFLOW LAYOUT FIXES')
+  check(
+    'normalize spaced digits and CJK',
+    normalizeReflowText('194 8年 4 月2 6 日') === '1948年4月26日' &&
+      normalizeReflowText('Chapter 12 The Road') === 'Chapter 12 The Road',
+    normalizeReflowText('194 8年 4 月2 6 日')
+  )
+  const line = (
+    text: string,
+    x: number,
+    y: number,
+    width: number,
+    size = 12
+  ): ReflowPageRecord['lines'][number] => ({ text, x, y, width, height: 0.026, size, confidence: 0.98 })
+  const pageOf = (
+    page: number,
+    lines: ReflowPageRecord['lines']
+  ): ReflowPageRecord => ({
+    page,
+    source: 'text',
+    text: lines.map((item) => item.text).join('\n'),
+    lines,
+    images: [],
+    confidence: null,
+    lowConfidence: false,
+    error: null,
+    engine: 'pdf-text'
+  })
+  const marginPages: ReflowPageRecord[] = []
+  for (let page = 0; page < 6; page++) {
+    marginPages.push(
+      pageOf(page, [
+        line(`毛泽东书信、言论选 ${2 + page} 6`, 0.3, 0.03, 0.4, 9),
+        line(`第 3 卷 第 ${12 + page} 页`, 0.3, 0.045, 0.4, 9),
+        line(`第${page + 1}章 正文`, 0.3, 0.15, 0.3, 18),
+        line('这是正文内容，用来验证页眉和页码不会混入章节正文。', 0.1, 0.2, 0.8),
+        line(`2 ${page + 1}`, 0.47, 0.955, 0.06, 9)
+      ])
+    )
+  }
+  const marginResult = recoverChapters(marginPages)
+  const marginText = marginResult.chapters
+    .flatMap((chapter) => chapter.blocks)
+    .map((block) => block.text ?? '')
+    .join('\n')
+  check(
+    'reflow drops spaced page numbers and running headers',
+    !/毛泽东书信/.test(marginText) && !/第 3 卷/.test(marginText) && !/\n?2 \d\n?/.test(marginText),
+    marginText.slice(0, 120)
+  )
+
+  const headingPages = [
+    pageOf(0, [
+      line('第一章 起点', 0.35, 0.12, 0.3, 18),
+      line('紧接着标题的正文行没有缩进，不能被标题吞并。', 0.1, 0.18, 0.8),
+      line('这是一段普通的正文内容用于验证不应成为标题', 0.1, 0.22, 0.8),
+      line('2．这是编号条目，不应识别为居中小标题', 0.42, 0.26, 0.32),
+      line('后续正文继续说明问题。', 0.1, 0.3, 0.8)
+    ])
+  ]
+  const headingResult = recoverChapters(headingPages)
+  const headingBlocks = headingResult.chapters.flatMap((chapter) => chapter.blocks)
+  check(
+    'heading does not swallow following body',
+    headingBlocks[0]?.type === 'heading' &&
+      headingBlocks[0]?.text === '第一章 起点' &&
+      headingBlocks[1]?.type === 'paragraph' &&
+      headingBlocks[1]?.text?.startsWith('紧接着标题'),
+    JSON.stringify(headingBlocks.map((block) => [block.type, block.text?.slice(0, 16)]))
+  )
+  check(
+    'full-width and numbered lines are not headings',
+    headingBlocks.filter((block) => block.type === 'heading').length === 1,
+    JSON.stringify(headingBlocks.map((block) => [block.type, block.text?.slice(0, 12)]))
+  )
+
+  const tocPages = [
+    pageOf(0, [
+      line('目录', 0.45, 0.06, 0.1, 20),
+      line('第一章 起点 ...... 3', 0.1, 0.12, 0.7),
+      line('第二章 终章 ...... 5', 0.1, 0.16, 0.7),
+      line('附录：资料 …… 7', 0.1, 0.2, 0.7),
+      line('后记 ........ 9', 0.1, 0.24, 0.7)
+    ]),
+    pageOf(1, [
+      line('第一章 起点', 0.35, 0.12, 0.3, 18),
+      line('第一章的正文。', 0.1, 0.2, 0.6)
+    ]),
+    pageOf(2, [
+      line('第二章 终章', 0.35, 0.12, 0.3, 18),
+      line('第二章的正文。', 0.1, 0.2, 0.6)
+    ])
+  ]
+  const tocResult = recoverChapters(tocPages)
+  const tocText = tocResult.chapters
+    .flatMap((chapter) => chapter.blocks)
+    .map((block) => block.text ?? '')
+    .join('\n')
+  check('toc page is excluded from body', !/附录|后记|第一章 起点 \.\./.test(tocText), tocText.slice(0, 80))
+  check(
+    'toc page count reported',
+    tocResult.stats.tocPages === 1 && tocResult.chapters.length === 2,
+    `${tocResult.stats.tocPages}/${tocResult.chapters.length}`
+  )
+
+  const outlinePages = [
+    pageOf(0, [line('开场文字，没有显式章节标题。', 0.1, 0.2, 0.7)]),
+    pageOf(1, [line('第一段内容继续讲述故事。', 0.1, 0.2, 0.7)]),
+    pageOf(2, [line('第二部分的开始，同样没有标题样式。', 0.1, 0.2, 0.7)]),
+    pageOf(3, [line('第二部分后续内容。', 0.1, 0.2, 0.7)])
+  ]
+  const outlineResult = recoverChapters(outlinePages, [
+    { title: '前言', page: 0, level: 0 },
+    { title: '第二章 远行', page: 2, level: 1 }
+  ])
+  check(
+    'outline anchors split chapters',
+    outlineResult.chapters.length === 2 &&
+      outlineResult.chapters[0].title === '前言' &&
+      outlineResult.chapters[1].title === '第二章 远行' &&
+      outlineResult.chapters[1].startPage === 2,
+    outlineResult.chapters.map((chapter) => `${chapter.title}@${chapter.startPage}`).join(' | ')
+  )
 }
 
 async function main() {
@@ -277,6 +543,8 @@ async function main() {
   check('deterministic', computeChunkEnd(text, off, 300) === computeChunkEnd(text, off, 300), '')
 
   testMobiSamples()
+  testReflowStructure()
+  testReflowLayoutFixes()
 
   console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`)
   process.exit(failures === 0 ? 0 : 1)
