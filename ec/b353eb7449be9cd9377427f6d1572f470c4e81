@@ -1,0 +1,28 @@
+README.md
+  h_7f20b2a03eb3b6 211,213,223
+docs/JingYu-PDF-重排回归基线.md
+  h_7f20b2a03eb3b6 1-77
+docs/reflow-regression-baseline.json
+  h_7f20b2a03eb3b6 1-90
+package.json
+  h_7f20b2a03eb3b6 29-31
+scripts/e2e-reflow-regression.cjs
+  h_7f20b2a03eb3b6 1-1161
+scripts/make-reflow-fixtures.cjs
+  h_7f20b2a03eb3b6 1-712
+scripts/selftest.ts
+  h_7f20b2a03eb3b6 403-439
+src/main/reflow/structure.ts
+  h_7f20b2a03eb3b6 35,207-218,226-232,248-250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ecb353eb7449be9cd9377427f6d1572f470c4e81",
+  "prompts": {},
+  "humans": {
+    "h_7f20b2a03eb3b6": {
+      "author": "周康 <1412873631@qq.com>"
+    }
+  }
+}
