@@ -124,6 +124,14 @@ const api: JingyuApi = {
       return () => ipcRenderer.removeListener('reflow:detect', listener)
     }
   },
+  database: {
+    state: () => ipcRenderer.invoke('database:state'),
+    createBackup: () => ipcRenderer.invoke('database:createBackup'),
+    restoreBackup: (id) => ipcRenderer.invoke('database:restoreBackup', id),
+    deleteBackup: (id) => ipcRenderer.invoke('database:deleteBackup', id),
+    cleanupPreview: (keep) => ipcRenderer.invoke('database:cleanupPreview', keep),
+    cleanup: (keep) => ipcRenderer.invoke('database:cleanup', keep)
+  },
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),
     update: (patch: SettingsPatch) => ipcRenderer.invoke('settings:update', patch),

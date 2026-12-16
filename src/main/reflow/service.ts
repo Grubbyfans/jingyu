@@ -1859,6 +1859,10 @@ export async function recoverJobs(): Promise<void> {
   }
 }
 
+export function hasActiveWork(): boolean {
+  return running || !!currentRunner || queue.length > 0
+}
+
 export async function shutdown(): Promise<void> {
   if (currentRunner) currentRunner.paused = true
   await worker?.stop()

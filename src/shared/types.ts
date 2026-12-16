@@ -427,6 +427,8 @@ export interface Settings {
   collapsedProjects: string[]
   /** 每个聊天保留的最近完整轮数 */
   historyRetentionTurns: number
+  /** 自动保留的数据库备份份数 */
+  backupRetention: number
   /** 配置结构版本，用于一次性迁移 */
   settingsVersion: number
 }
@@ -516,6 +518,50 @@ export interface ReparseResult {
 
 export interface HistoryMigrationResult {
   backupPath: string | null
+}
+
+export type DatabaseBackupSource =
+  | 'manual'
+  | 'auto-migration'
+  | 'auto-restore'
+  | 'auto-history'
+  | 'legacy'
+
+export interface DatabaseBackup {
+  id: string
+  name: string
+  path: string
+  createdAt: number
+  size: number
+  source: DatabaseBackupSource
+  schemaVersion: number | null
+}
+
+export interface DatabaseBackupState {
+  databasePath: string
+  schemaVersion: number
+  retention: number
+  backups: DatabaseBackup[]
+  totalBytes: number
+}
+
+export interface DatabaseCleanupPreview {
+  keep: number
+  removable: DatabaseBackup[]
+  removableBytes: number
+  kept: number
+}
+
+export interface DatabaseCleanupResult {
+  removed: DatabaseBackup[]
+  freedBytes: number
+  kept: number
+}
+
+export interface DatabaseRestoreResult {
+  restoredFrom: DatabaseBackup
+  safetyBackup: DatabaseBackup | null
+  schemaVersion: number
 }
 
 export interface AppInfo {
@@ -620,6 +666,14 @@ export interface JingyuApi {
     info(bookId: string): Promise<ReflowStatus>
     onProgress(callback: (status: ReflowStatus) => void): () => void
     onDetect(callback: (progress: ReflowDetectProgress) => void): () => void
+  }
+  database: {
+    state(): Promise<DatabaseBackupState>
+    createBackup(): Promise<DatabaseBackup>
+    restoreBackup(id: string): Promise<DatabaseRestoreResult>
+    deleteBackup(id: string): Promise<void>
+    cleanupPreview(keep?: number): Promise<DatabaseCleanupPreview>
+    cleanup(keep?: number): Promise<DatabaseCleanupResult>
   }
   settings: {
     get(): Promise<Settings>

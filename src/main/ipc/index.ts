@@ -12,7 +12,7 @@ import type {
 } from '@shared/types'
 import { APP_VERSION, normalizeAppDisplayName } from '@shared/constants'
 import { COPY } from '@shared/copy'
-import { backupDatabase } from '../database/db'
+import * as database from '../database/db'
 import * as repo from '../database/repo'
 import * as library from '../services/library'
 import * as pdf from '../services/pdf'
@@ -92,6 +92,22 @@ export function registerIpc(): void {
   ipcMain.handle('pdf:thumbnail', (_e, bookId: string) => pdf.getPdfThumbnail(bookId))
   ipcMain.handle('pdf:saveThumbnail', (_e, bookId: string, dataUrl: string) =>
     pdf.savePdfThumbnail(bookId, dataUrl)
+  )
+
+  ipcMain.handle('database:state', () => database.listBackupState())
+  ipcMain.handle('database:createBackup', () => database.createBackup('manual'))
+  ipcMain.handle('database:restoreBackup', async (_e, id: string) => {
+    if (reflow.hasActiveWork()) throw new Error(COPY.settings.database.restoreBlocked)
+    return database.restoreBackup(typeof id === 'string' ? id : '')
+  })
+  ipcMain.handle('database:deleteBackup', (_e, id: string) =>
+    database.deleteBackup(typeof id === 'string' ? id : '')
+  )
+  ipcMain.handle('database:cleanupPreview', (_e, keep?: number) =>
+    database.previewBackupCleanup(typeof keep === 'number' ? keep : undefined)
+  )
+  ipcMain.handle('database:cleanup', (_e, keep?: number) =>
+    database.cleanupBackups(typeof keep === 'number' ? keep : undefined)
   )
 
   ipcMain.handle('reflow:status', (_e, bookId: string) => reflow.getStatus(bookId))
@@ -262,7 +278,7 @@ export function registerIpc(): void {
       repo.markHistoryMigrationDone()
       return { backupPath: null }
     }
-    const backupPath = await backupDatabase()
+    const backupPath = await database.backupDatabase()
     repo.enforceHistoryRetentionAll(repo.readSettings().historyRetentionTurns)
     repo.markHistoryMigrationDone()
     return { backupPath }

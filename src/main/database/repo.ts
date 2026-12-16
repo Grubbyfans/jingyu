@@ -18,6 +18,7 @@ import type {
   UndoResult
 } from '@shared/types'
 import {
+  DEFAULT_BACKUP_RETENTION,
   DEFAULT_HISTORY_RETENTION,
   DEFAULT_SETTINGS,
   HISTORY_RETENTION_OPTIONS,
@@ -1159,6 +1160,12 @@ function normalizeRetention(value: unknown): number {
     : DEFAULT_HISTORY_RETENTION
 }
 
+function normalizeBackupRetention(value: unknown): number {
+  const num = Math.round(Number(value))
+  if (!Number.isFinite(num)) return DEFAULT_BACKUP_RETENTION
+  return Math.max(1, Math.min(100, num))
+}
+
 export function readSettings(): Settings {
   const row = getDb().prepare(`SELECT value FROM settings WHERE key = 'app'`).get() as
     | { value: string }
@@ -1172,7 +1179,8 @@ export function readSettings(): Settings {
       ...parsed,
       settingsVersion: SETTINGS_VERSION,
       appDisplayName: normalizeAppDisplayName(parsed.appDisplayName),
-      historyRetentionTurns: normalizeRetention(parsed.historyRetentionTurns)
+      historyRetentionTurns: normalizeRetention(parsed.historyRetentionTurns),
+      backupRetention: normalizeBackupRetention(parsed.backupRetention)
     }
     // 旧版本默认固定为“标准”，升级后迁移到“自动适应”；显式选择过的档位保持不变
     if (storedVersion < 2 && (!parsed.contentWidth || parsed.contentWidth === 'standard')) {
@@ -1188,6 +1196,7 @@ export function writeSettings(patch: Partial<Settings>): Settings {
   const previous = readSettings()
   const next = { ...previous, ...patch }
   next.historyRetentionTurns = normalizeRetention(next.historyRetentionTurns)
+  next.backupRetention = normalizeBackupRetention(next.backupRetention)
   const db = getDb()
   const shrink =
     patch.historyRetentionTurns !== undefined &&

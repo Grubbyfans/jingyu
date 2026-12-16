@@ -27,9 +27,9 @@ if (!gotLock) {
     }
   })
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     try {
-      initDatabase(join(app.getPath('userData'), 'jingyu.db'))
+      await initDatabase(join(app.getPath('userData'), 'jingyu.db'))
     } catch (error) {
       dialog.showErrorBox(
         '数据库初始化失败',

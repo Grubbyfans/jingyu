@@ -16,7 +16,9 @@
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "postinstall": "electron-builder install-app-deps",
     "samples": "node scripts/make-samples.cjs",
-    "selftest": "esbuild scripts/selftest.ts --bundle --platform=node --format=cjs --outfile=out/selftest.cjs --alias:@shared=./src/shared --external:better-sqlite3 --external:chardet --external:iconv-lite --external:jszip --external:cheerio && node out/selftest.cjs",
+    "selftest": "npm run selftest:core && npm run selftest:db",
+    "selftest:core": "esbuild scripts/selftest.ts --bundle --platform=node --format=cjs --outfile=out/selftest.cjs --alias:@shared=./src/shared --external:better-sqlite3 --external:chardet --external:iconv-lite --external:jszip --external:cheerio && node out/selftest.cjs",
+    "selftest:db": "esbuild scripts/selftest-db.ts --bundle --platform=node --format=cjs --outfile=out/selftest-db.cjs --alias:@shared=./src/shared --external:better-sqlite3 && node scripts/run-selftest-db.cjs",
     "dist:mac": "electron-vite build && electron-builder --mac",
     "dist:win": "electron-vite build && electron-builder --win",
     "dist:dir": "electron-vite build && electron-builder --dir",
@@ -27,6 +29,7 @@
     "e2e:reflow": "electron-vite build && electron scripts/e2e-reflow.cjs",
     "e2e:reflow:crash": "electron-vite build && node scripts/run-e2e-reflow-crash.cjs",
     "e2e:reflow:regression": "electron-vite build && electron scripts/e2e-reflow-regression.cjs",
+    "e2e:database": "electron-vite build && electron scripts/e2e-database.cjs",
     "fixtures:render": "node scripts/make-vector-pdf.cjs",
     "fixtures:reflow": "node scripts/make-reflow-fixtures.cjs"
   },

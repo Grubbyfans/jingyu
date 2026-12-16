@@ -201,7 +201,8 @@ npm run dist:dir   # 仅生成 release/mac-arm64/JingYu.app
 
 ```bash
 npm run samples    # 在临时目录生成 UTF-8 / GBK TXT、多级目录 EPUB 与 1000 章长卷 EPUB 样书（可用参数或 E2E_SAMPLES 指定目录）
-npm run selftest   # 编码识别、EPUB 目录 / 锚点、TXT 章节识别、虚拟章节、分块边界断言，以及 MOBI / AZW3 真实样书回归（存在时）
+npm run selftest   # 核心自测（编码、EPUB 目录 / 锚点、TXT、分块、重排结构、MOBI / AZW3 样书）+ 数据库迁移 / 备份 / 恢复 / 清理自测
+npm run selftest:db # 仅运行数据库版本化迁移、失败回滚、在线备份、恢复校验与旧备份清理自测（经 Electron-as-Node 执行）
 npm run e2e        # 旧聊天 / 目录 / 历史保留回归（隔离数据目录，自动生成核心样本；真实长篇存在时一并回归）
 npm run e2e:mobi   # MOBI / AZW3 目录映射与跳转（缺少外部样书时清晰 SKIP 并退出 0）
 npm run e2e:pdf    # PDF 原版阅读回归（缺少外部 PDF 时清晰 SKIP 并退出 0）
@@ -209,6 +210,7 @@ npm run e2e:render # 隐藏渲染窗口专项：矢量插图 / 公式 / 表格 /
 npm run e2e:reflow # PDF 重排 / OCR 端到端（可用 E2E_PDF 指定真实 PDF；缺失时回退到自动生成的 60 页确定性 PDF）
 npm run e2e:reflow:crash # 重排任务崩溃恢复两阶段回归（同样支持生成 PDF 回退）
 npm run e2e:reflow:regression # PDF 重排 8 类确定性样本统一回归，输出指标并与 docs/reflow-regression-baseline.json 对比
+npm run e2e:database # 旧库自动迁移备份、设置页备份创建 / 恢复重载 / 清理与损坏备份拒绝（隔离数据目录）
 npm run fixtures:render  # 生成确定性矢量测试样本（e2e:render 会自动生成）
 npm run fixtures:reflow  # 仅生成 8 类 PDF 重排回归样本（e2e:reflow:regression 会自动生成）
 ```
@@ -220,6 +222,7 @@ npm run fixtures:reflow  # 仅生成 8 类 PDF 重排回归样本（e2e:reflow:r
 - `npm run e2e:mobi` 默认依赖 `/Users/zhou/book` 下的 MOBI / AZW3 样书，可通过 `E2E_MOBI`、`E2E_AZW3` 覆盖；缺失时输出 SKIP 说明并以 0 退出。`npm run e2e:pdf` 缺失默认 PDF 时同样 skip，可通过 `E2E_PDF` 指定。
 - `npm run e2e:reflow` / `npm run e2e:reflow:crash` 默认优先使用 `E2E_PDF` 或 `/Users/zhou/book` 下的真实扫描 PDF；若两者都不存在会明确提示并回退到自动生成的 60 页文本 + 矢量图 PDF。设置 `E2E_REFLOW_SAMPLE=fixture` 可强制使用生成样本；数据目录可用 `E2E_REFLOW_DIR` / `E2E_REFLOW_CRASH_DIR` 覆盖。
 - `npm run e2e:render` 需要系统 `node` 生成 fixtures（可用 `NODE_BIN` 指定），EPUBCheck 校验依赖 `/opt/homebrew/bin/epubcheck`（可选外部工具，未安装时对应断言会失败）。
+- `npm run e2e:database` 会预先在临时 userData 中生成 V0.1 旧版数据库与旧格式备份，验证启动时自动迁移前备份、设置页备份管理、恢复后重载、保留策略清理，以及损坏 / 非 SQLite 备份被拒绝且当前数据不变；不会触碰真实数据目录。
 - `npm run e2e:reflow:regression` 自动生成并覆盖 8 类确定性 PDF 样本（纯文本/多级目录/多栏、扫描 OCR、公式与跨页表格、矢量与混合插图、页眉页脚/空白页、旋转/CropBox/不同尺寸、超大页、损坏与单页失败），逐类校验 EPUB 结构、图片非空白/方向/裁剪、OCR 关键文本命中率与近似 CER、失败页缺失块与原页入口，并对比基线 `docs/reflow-regression-baseline.json`。详细指标、门槛与已知限制见 `docs/JingYu-PDF-重排回归基线.md`。EPUBCheck 为可选外部工具：存在时自动启用，未安装时标记 skip 并保留内置 EPUB 结构/链接/图片校验。更新基线使用 `E2E_UPDATE_BASELINE=1 npm run e2e:reflow:regression`；真实公开 PDF 扩展仍通过 `E2E_PDF=/path/to.pdf npm run e2e:reflow` 运行，不在仓库内分发。
 - 截图写入 `docs/screenshots/`（已在 `.gitignore` 中忽略）；运行测试后 `git status` 不应出现被跟踪产物变化。
 
@@ -248,6 +251,11 @@ npm run fixtures:reflow  # 仅生成 8 类 PDF 重排回归样本（e2e:reflow:r
 - UI V0.2 新增 `projects` 表，并为会话增加 `pinned`、`project_id`、`archived`、`sort_order` 等列；启动时通过 `PRAGMA table_info` + `ALTER TABLE` 增量迁移，不重建数据库，已有文档、会话、消息与进度保持不变。
 - UI V0.3 的应用显示名称作为现有 `settings` 表 JSON 设置（键 `app`）中的 `appDisplayName` 字段保存，与主题、输出参数共用读取与写入路径；无需新增表或迁移，旧数据库读取时自动补默认值 `JingYu`。
 - UI V0.4 新增 `toc_entries` 表（`book_id, idx, title, level, chapter_index, char_offset`，随书籍级联删除）。导入或重新导入时与章节在同一流程中写入；旧数据库中已有的书籍不会自动重排，目录面板会即时回退到按章节元数据生成的一级目录，重新导入即可获得完整多级目录与锚点。
+- **数据库版本化迁移与备份管理**：
+  - 使用 `PRAGMA user_version` 作为规范结构版本，并在 `meta.schema_version` 记录镜像；启动时按版本顺序执行待迁移步骤，所有待执行步骤与版本更新包在同一个 SQLite 事务中，任一步失败整体回滚且原数据库不被破坏。
+  - 已存在数据库首次升级前自动通过 better-sqlite3 在线备份，文件名格式 `jingyu.db.backup-<UTC时间>-<来源>-v<版本>.db`，来源包括 `auto-migration`、`auto-restore`、`auto-history`、`manual`；旧版 `jingyu.db.backup-<时间戳>` 也会被识别为「旧版本备份」。
+  - 设置 →「本地文档」→「数据库备份」可查看结构版本、备份数量与总大小，立即备份、恢复、删除与清理旧备份；默认自动保留最近 5 份（可选 3 / 5 / 10 / 20）。清理前会展示将删除数量、预计释放空间与保留份数，仅删除应用生成的备份，不删除当前数据库或用户手动放入的其他文件。
+  - 恢复前会校验备份为有效 SQLite、通过 `PRAGMA integrity_check`、包含关键数据表且版本不高于当前应用；随后自动创建 `auto-restore` 安全备份，通过临时文件校验与原子替换处理 `-wal` / `-shm`，失败时回滚原库。恢复只替换 `jingyu.db`，不涉及 `books/` 原文件与 `reflow/` 重排产物，完成后界面自动重新载入。
 - **UI V0.5 数据库迁移（向后兼容、可回滚）**：
   - `messages` 表新增 `turn_id`、`turn_start_chapter`、`turn_start_offset`，分别记录轮次 ID 与该轮发送时的阅读位置；新增 `meta(key, value)` 表保存迁移状态。
   - 启动时通过 `PRAGMA table_info` 增量加列与索引，不重建数据库。旧消息立即补齐轮次：每条用户消息与其后第一条助手回复组成一轮，连续助手消息各自开启新一轮；该补齐是非破坏性的，只写轮次字段。
@@ -310,7 +318,7 @@ npm run fixtures:reflow  # 仅生成 8 类 PDF 重排回归样本（e2e:reflow:r
 - V0.4 之前导入的书籍没有 `toc_entries` 记录，目录面板会回退为按章节标题生成的一级目录；需要多级目录或 EPUB 锚点精度时，请重新导入该书（不会影响原文件）。
 - 未落库的新聊天草稿只在当前会话内有效，切换会话、再次新建或退出应用即丢弃；草稿文字不会写入数据库。
 - 历史保留按「完整轮」整理，不拆分用户消息与其回复；纯用户消息的进行中轮次不会被删除，因此极端情况下消息总数可能略多于 N 轮的估算。
-- 首次升级整理会生成 `jingyu.db.backup-<时间戳>`，备份文件不会自动清理；如需回滚，退出应用后用备份文件替换 `jingyu.db` 即可。
+- 历史整理前的自动备份（`auto-history`）会进入备份列表，之后可通过设置页「清理旧备份」或按保留策略清理；手动恢复到较旧备份时只替换 `jingyu.db`，`books/` 与 `reflow/` 产物保持不变。
 - 删除文档要求先删除或转移所有引用会话（含已归档）；不提供“连会话一起删除”的快捷路径。
 - 侧栏拖拽基于 HTML5 拖放，触屏设备请使用右键菜单或输入区项目选择器归类。
 - 重新解析编码依赖章节标题唯一匹配；同名章节过多或结构变化过大时会整体中止，这是有意保护数据的设计。

@@ -72,6 +72,8 @@ export const TXT_ENCODINGS = [
 
 export const HISTORY_RETENTION_OPTIONS = [5, 10, 20, 50] as const
 export const DEFAULT_HISTORY_RETENTION = 10
+export const BACKUP_RETENTION_OPTIONS = [3, 5, 10, 20] as const
+export const DEFAULT_BACKUP_RETENTION = 5
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'system',
@@ -91,6 +93,7 @@ export const DEFAULT_SETTINGS: Settings = {
   windowBounds: null,
   hasSeenWelcome: false,
   historyRetentionTurns: DEFAULT_HISTORY_RETENTION,
+  backupRetention: DEFAULT_BACKUP_RETENTION,
   pinnedOpen: true,
   projectsOpen: true,
   recentOpen: true,

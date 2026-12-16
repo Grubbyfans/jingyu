@@ -14,6 +14,7 @@ import ReflowJobPanel from '../reading/ReflowJobPanel.vue'
 import { COPY } from '@shared/copy'
 import {
   APP_NAME,
+  BACKUP_RETENTION_OPTIONS,
   CONTENT_WIDTHS,
   DEFAULT_SETTINGS,
   HISTORY_RETENTION_OPTIONS,
@@ -28,6 +29,8 @@ import type {
   BookDetail,
   ContentWidth,
   Conversation,
+  DatabaseBackup,
+  DatabaseBackupState,
   ReflowStatus,
   SettingsTab,
   ThemeMode
@@ -44,6 +47,9 @@ const ui = useUiStore()
 const actions = useConversationActions()
 
 const reflowStatuses = reactive<Record<string, ReflowStatus>>({})
+const backupState = ref<DatabaseBackupState | null>(null)
+const backupBusy = ref<'create' | 'restore' | 'delete' | 'cleanup' | null>(null)
+const backupReloading = ref(false)
 const reflowDialog = ref<{
   bookId: string
   pageCount: number
@@ -87,10 +93,128 @@ const pdfCoverKeys = computed(() =>
 watch(
   [() => ui.settingsTab, pdfCoverKeys],
   () => {
-    if (ui.settingsTab === 'documents') void loadCovers()
+    if (ui.settingsTab === 'documents') {
+      void loadCovers()
+      void loadBackups()
+    }
   },
   { immediate: true }
 )
+
+function backupErrorMessage(error: unknown): string {
+  const raw = (error as Error).message || String(error)
+  return raw.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
+}
+
+async function loadBackups(): Promise<void> {
+  try {
+    backupState.value = await window.api.database.state()
+  } catch (error) {
+    ui.toast(backupErrorMessage(error), 'error', 5200)
+  }
+}
+
+async function createDatabaseBackup(): Promise<void> {
+  if (backupBusy.value) return
+  backupBusy.value = 'create'
+  try {
+    await window.api.database.createBackup()
+    await loadBackups()
+    ui.toast(COPY.settings.database.createDone, 'success')
+  } catch (error) {
+    ui.toast(`${COPY.settings.database.createFailed}：${backupErrorMessage(error)}`, 'error', 5200)
+  } finally {
+    backupBusy.value = null
+  }
+}
+
+async function restoreDatabaseBackup(backup: DatabaseBackup): Promise<void> {
+  if (backupBusy.value) return
+  const ok = await ui.confirm({
+    title: COPY.settings.database.restoreTitle,
+    message: COPY.settings.database.restoreMessage(
+      formatDateTime(backup.createdAt),
+      formatSize(backup.size)
+    ),
+    confirmText: COPY.settings.database.restoreConfirm,
+    danger: true
+  })
+  if (!ok) return
+  backupBusy.value = 'restore'
+  backupReloading.value = true
+  try {
+    await window.api.database.restoreBackup(backup.id)
+    ui.toast(COPY.settings.database.restoreDone, 'success', 4200)
+    window.setTimeout(() => {
+      window.location.reload()
+    }, 700)
+  } catch (error) {
+    backupBusy.value = null
+    backupReloading.value = false
+    ui.toast(`${COPY.settings.database.restoreFailed}：${backupErrorMessage(error)}`, 'error', 6500)
+  }
+}
+
+async function deleteDatabaseBackup(backup: DatabaseBackup): Promise<void> {
+  if (backupBusy.value) return
+  const ok = await ui.confirm({
+    title: COPY.settings.database.deleteTitle,
+    message: COPY.settings.database.deleteMessage(formatDateTime(backup.createdAt)),
+    confirmText: COPY.settings.database.deleteConfirm,
+    danger: true
+  })
+  if (!ok) return
+  backupBusy.value = 'delete'
+  try {
+    await window.api.database.deleteBackup(backup.id)
+    await loadBackups()
+    ui.toast(COPY.settings.database.deleted, 'success')
+  } catch (error) {
+    ui.toast(`${COPY.settings.database.deleteFailed}：${backupErrorMessage(error)}`, 'error', 5200)
+  } finally {
+    backupBusy.value = null
+  }
+}
+
+async function cleanupDatabaseBackups(): Promise<void> {
+  if (backupBusy.value) return
+  try {
+    const preview = await window.api.database.cleanupPreview(settings.settings.backupRetention)
+    if (preview.removable.length === 0) {
+      ui.toast(COPY.settings.database.cleanupNone)
+      return
+    }
+    const ok = await ui.confirm({
+      title: COPY.settings.database.cleanupTitle,
+      message: COPY.settings.database.cleanupMessage(
+        preview.removable.length,
+        formatSize(preview.removableBytes),
+        preview.keep
+      ),
+      confirmText: COPY.settings.database.cleanupConfirm,
+      danger: true
+    })
+    if (!ok) return
+    backupBusy.value = 'cleanup'
+    const result = await window.api.database.cleanup(settings.settings.backupRetention)
+    await loadBackups()
+    ui.toast(
+      COPY.settings.database.cleanupDone(result.removed.length, formatSize(result.freedBytes)),
+      'success',
+      4200
+    )
+  } catch (error) {
+    ui.toast(`${COPY.settings.database.cleanupFailed}：${backupErrorMessage(error)}`, 'error', 5200)
+  } finally {
+    backupBusy.value = null
+  }
+}
+
+async function setBackupRetention(keep: number): Promise<void> {
+  if (settings.settings.backupRetention === keep) return
+  await settings.update({ backupRetention: keep })
+  await loadBackups()
+}
 
 async function loadCovers(): Promise<void> {
   for (const book of library.books) {
@@ -741,6 +865,18 @@ function formatDate(ts: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
+function formatDateTime(ts: number): string {
+  const d = new Date(ts)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${formatDate(ts)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+function backupTotalLabel(state: DatabaseBackupState): string {
+  return `${COPY.settings.database.backups(state.backups.length)} · ${COPY.settings.database.totalSize(
+    formatSize(state.totalBytes)
+  )}`
+}
+
 function formatChars(n: number): string {
   if (n >= 10000) return `${(n / 10000).toFixed(1)} 万字`
   return `${n} 字`
@@ -1207,6 +1343,113 @@ function formatChars(n: number): string {
                     <div class="hint-line">{{ COPY.settings.documents.chaptersHint }}</div>
                   </div>
                 </template>
+              </div>
+            </div>
+
+            <div class="group db-section" data-db-backups>
+              <div class="group-title">{{ COPY.settings.database.title }}</div>
+              <div class="db-desc">{{ COPY.settings.database.desc }}</div>
+              <div class="row">
+                <div class="row-main">
+                  <div class="label">{{ COPY.settings.database.retention }}</div>
+                  <div class="desc">{{ COPY.settings.database.restoreScope }}</div>
+                </div>
+                <div class="seg">
+                  <button
+                    v-for="keep in BACKUP_RETENTION_OPTIONS"
+                    :key="keep"
+                    :class="{ on: settings.settings.backupRetention === keep }"
+                    :data-db-retention="keep"
+                    @click="setBackupRetention(keep)"
+                  >
+                    {{ COPY.settings.database.retentionCount(keep) }}
+                  </button>
+                </div>
+              </div>
+              <div class="db-toolbar">
+                <div class="db-summary" data-db-schema-version>
+                  <span v-if="backupState">
+                    {{ COPY.settings.database.schemaVersion(backupState.schemaVersion) }} ·
+                    {{ backupTotalLabel(backupState) }}
+                  </span>
+                  <span v-else>{{ COPY.settings.database.loading }}</span>
+                </div>
+                <div class="row-actions">
+                  <button
+                    class="btn sm"
+                    data-db-backup-create
+                    :disabled="!!backupBusy || backupReloading"
+                    @click="createDatabaseBackup"
+                  >
+                    <AppIcon name="plus" :size="14" />
+                    {{
+                      backupBusy === 'create'
+                        ? COPY.settings.database.creating
+                        : COPY.settings.database.create
+                    }}
+                  </button>
+                  <button
+                    class="btn sm"
+                    data-db-backup-cleanup
+                    :disabled="!!backupBusy || backupReloading || !backupState"
+                    @click="cleanupDatabaseBackups"
+                  >
+                    <AppIcon name="trash" :size="14" />
+                    {{ COPY.settings.database.cleanup }}
+                  </button>
+                </div>
+              </div>
+              <div v-if="!backupState" class="hint-line">{{ COPY.settings.database.loading }}</div>
+              <div
+                v-else-if="backupState.backups.length === 0"
+                class="db-empty"
+                data-db-backup-empty
+              >
+                {{ COPY.settings.database.empty }}
+              </div>
+              <div v-else class="db-list scroll-thin" data-db-backup-list>
+                <div
+                  v-for="backup in backupState.backups"
+                  :key="backup.id"
+                  class="db-item"
+                  data-db-backup-row
+                  :data-backup-id="backup.id"
+                  :data-backup-source="backup.source"
+                >
+                  <div class="db-info">
+                    <div class="db-line">
+                      <span class="db-time">{{ formatDateTime(backup.createdAt) }}</span>
+                      <span class="db-tag">{{ COPY.settings.database.source[backup.source] }}</span>
+                    </div>
+                    <div class="db-meta">{{ COPY.settings.database.schemaLabel(backup.schemaVersion) }}</div>
+                    <div class="db-path">{{ backup.path }}</div>
+                  </div>
+                  <div class="db-actions">
+                    <span class="db-size">{{ formatSize(backup.size) }}</span>
+                    <button
+                      class="btn sm"
+                      data-db-backup-restore
+                      :disabled="!!backupBusy || backupReloading"
+                      @click="restoreDatabaseBackup(backup)"
+                    >
+                      {{
+                        backupBusy === 'restore'
+                          ? COPY.settings.database.restoring
+                          : COPY.settings.database.restore
+                      }}
+                    </button>
+                    <button
+                      class="icon-btn del"
+                      data-db-backup-delete
+                      :aria-label="COPY.settings.database.deleteBackup"
+                      v-tip="COPY.settings.database.deleteBackup"
+                      :disabled="!!backupBusy || backupReloading"
+                      @click="deleteDatabaseBackup(backup)"
+                    >
+                      <AppIcon name="trash" :size="16" />
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </template>
@@ -1902,6 +2145,105 @@ function formatChars(n: number): string {
   display: flex;
   gap: 8px;
   margin-top: 18px;
+}
+.db-section {
+  margin-top: 28px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border-subtle);
+}
+.db-desc {
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+  line-height: 1.65;
+  margin-bottom: 8px;
+}
+.db-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 12px 0 10px;
+  flex-wrap: wrap;
+}
+.db-summary {
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.db-empty {
+  padding: 20px 14px;
+  text-align: center;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+}
+.db-list {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  max-height: 270px;
+  overflow-y: auto;
+}
+.db-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.db-item:last-child {
+  border-bottom: none;
+}
+.db-info {
+  min-width: 0;
+  flex: 1;
+}
+.db-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.db-time {
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.db-tag {
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 2px 7px;
+}
+.db-meta {
+  margin-top: 3px;
+  font-size: var(--text-2xs);
+  color: var(--text-tertiary);
+}
+.db-path {
+  margin-top: 3px;
+  font-size: var(--text-2xs);
+  color: var(--text-quaternary);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.db-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.db-size {
+  font-size: var(--text-2xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  margin-right: 2px;
 }
 @media (max-width: 820px) {
   .overlay {

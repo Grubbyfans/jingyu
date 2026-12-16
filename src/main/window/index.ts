@@ -81,6 +81,8 @@ export function createMainWindow(): BrowserWindow {
   window.webContents.on('will-navigate', (event, url) => {
     const allowed = process.env['ELECTRON_RENDERER_URL']
     if (allowed && url.startsWith(allowed)) return
+    /* 允许恢复数据库后的同页重载，其余外部导航一律拦截。 */
+    if (url === window.webContents.getURL()) return
     event.preventDefault()
   })
 
