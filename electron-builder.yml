@@ -11,6 +11,11 @@ files:
 asar: true
 asarUnpack:
   - node_modules/better-sqlite3/**
+  - node_modules/onnxruntime-node/**
+  - node_modules/@napi-rs/canvas/**
+extraResources:
+  - from: resources/models
+    to: models
 npmRebuild: true
 mac:
   category: public.app-category.books

@@ -87,6 +87,42 @@ const api: JingyuApi = {
     saveThumbnail: (bookId, dataUrl) =>
       ipcRenderer.invoke('pdf:saveThumbnail', bookId, dataUrl)
   },
+  reflow: {
+    status: (bookId) => ipcRenderer.invoke('reflow:status', bookId),
+    detect: (bookId, range) => ipcRenderer.invoke('reflow:detect', bookId, range),
+    estimate: (bookId, range) => ipcRenderer.invoke('reflow:estimate', bookId, range),
+    start: (bookId, options) => ipcRenderer.invoke('reflow:start', bookId, options),
+    pause: (bookId) => ipcRenderer.invoke('reflow:pause', bookId),
+    resume: (bookId) => ipcRenderer.invoke('reflow:resume', bookId),
+    cancel: (bookId) => ipcRenderer.invoke('reflow:cancel', bookId),
+    retry: (bookId) => ipcRenderer.invoke('reflow:retry', bookId),
+    regenerate: (bookId, options) => ipcRenderer.invoke('reflow:regenerate', bookId, options),
+    job: (bookId) => ipcRenderer.invoke('reflow:job', bookId),
+    chapters: (bookId) => ipcRenderer.invoke('reflow:chapters', bookId),
+    chapter: (bookId, index) => ipcRenderer.invoke('reflow:chapter', bookId, index),
+    image: (bookId, imageId) => ipcRenderer.invoke('reflow:image', bookId, imageId),
+    locate: (bookId, page, offset) => ipcRenderer.invoke('reflow:locate', bookId, page, offset),
+    original: (bookId, chapterIndex, charOffset) =>
+      ipcRenderer.invoke('reflow:original', bookId, chapterIndex, charOffset),
+    saveProgress: (conversationId, progress) =>
+      ipcRenderer.invoke('reflow:saveProgress', conversationId, progress),
+    search: (bookId, query) => ipcRenderer.invoke('reflow:search', bookId, query),
+    exportEpub: (bookId) => ipcRenderer.invoke('reflow:exportEpub', bookId),
+    cleanupOcr: (bookId) => ipcRenderer.invoke('reflow:cleanupOcr', bookId),
+    cleanupArtifacts: (bookId) => ipcRenderer.invoke('reflow:cleanupArtifacts', bookId),
+    info: (bookId) => ipcRenderer.invoke('reflow:info', bookId),
+    onProgress: (callback) => {
+      const listener = (_event: unknown, status: Parameters<typeof callback>[0]): void => callback(status)
+      ipcRenderer.on('reflow:progress', listener)
+      return () => ipcRenderer.removeListener('reflow:progress', listener)
+    },
+    onDetect: (callback) => {
+      const listener = (_event: unknown, progress: Parameters<typeof callback>[0]): void =>
+        callback(progress)
+      ipcRenderer.on('reflow:detect', listener)
+      return () => ipcRenderer.removeListener('reflow:detect', listener)
+    }
+  },
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),
     update: (patch: SettingsPatch) => ipcRenderer.invoke('settings:update', patch),

@@ -80,6 +80,10 @@ interface ConversationRow {
   pdf_scale: number
   pdf_invert: number
   pdf_bookmarks: string
+  reading_mode: string
+  reflow_chapter: number
+  reflow_offset: number
+  reflow_low_conf: number
 }
 
 interface MessageRow {
@@ -111,7 +115,7 @@ const CONVERSATION_SELECT = `
   SELECT cv.id, cv.book_id, cv.title, cv.chapter_index, cv.char_offset,
          cv.created_at, cv.updated_at, cv.pinned, cv.project_id, cv.archived, cv.sort_order,
          cv.pdf_page, cv.pdf_offset, cv.pdf_view_mode, cv.pdf_zoom, cv.pdf_scale, cv.pdf_invert,
-         cv.pdf_bookmarks,
+         cv.pdf_bookmarks, cv.reading_mode, cv.reflow_chapter, cv.reflow_offset, cv.reflow_low_conf,
          b.title AS book_title, b.format AS book_format, b.page_count AS book_page_count,
          (SELECT COUNT(*) FROM chapters c WHERE c.book_id = cv.book_id) AS total_chapters,
          (SELECT COALESCE(SUM(length), 0) FROM chapters c WHERE c.book_id = cv.book_id) AS total_chars,
@@ -175,7 +179,13 @@ function mapPdfBookmarks(raw: string, pages: number): PdfBookmark[] {
         typeof value.label === 'string' && value.label.trim()
           ? value.label.trim().slice(0, 120)
           : `第 ${Math.max(1, Math.floor(page) + 1)} 页`,
-      createdAt: Number.isFinite(Number(value.createdAt)) ? Number(value.createdAt) : Date.now()
+      createdAt: Number.isFinite(Number(value.createdAt)) ? Number(value.createdAt) : Date.now(),
+      ...(Number.isFinite(Number(value.reflowChapter))
+        ? { reflowChapter: Math.max(0, Math.floor(Number(value.reflowChapter))) }
+        : {}),
+      ...(Number.isFinite(Number(value.reflowOffset))
+        ? { reflowOffset: Math.max(0, Math.min(Number(value.reflowOffset), 0.9999)) }
+        : {})
     })
   }
   return out.slice(0, 200)
@@ -221,7 +231,11 @@ function mapConversation(row: ConversationRow): Conversation {
     ) as PdfZoomMode,
     pdfScale: Number.isFinite(row.pdf_scale) && row.pdf_scale > 0 ? row.pdf_scale : 1,
     pdfInvert: row.pdf_invert === 1,
-    pdfBookmarks: isPdf ? mapPdfBookmarks(row.pdf_bookmarks, pages) : []
+    pdfBookmarks: isPdf ? mapPdfBookmarks(row.pdf_bookmarks, pages) : [],
+    readingMode: isPdf && row.reading_mode === 'reflow' ? 'reflow' : 'original',
+    reflowChapter: Math.max(0, row.reflow_chapter || 0),
+    reflowOffset: Math.max(0, Math.min(row.reflow_offset || 0, 0.9999)),
+    reflowLowConfidence: row.reflow_low_conf === 1
   }
 }
 

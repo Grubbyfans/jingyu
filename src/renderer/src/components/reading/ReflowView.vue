@@ -31,7 +31,7 @@ const bookId = computed(() => book.value?.id ?? null)
 
 const scroller = ref<HTMLElement>()
 const chapters = ref<ReflowChapterContent[]>([])
-const metas = ref<ReflowChapterMeta[]>([])
+const metas = ref<OutlineMeta[]>([])
 const loading = ref(true)
 const error = ref<string | null>(null)
 const panel = ref<'outline' | 'search' | 'bookmarks' | null>(null)
@@ -75,6 +75,70 @@ const currentUnit = ref<Unit | null>(null)
 const status = computed(() => reflow.status(bookId.value))
 const totalChapters = computed(() => metas.value.length)
 const bookmarks = computed<PdfBookmark[]>(() => conversation.value?.pdfBookmarks ?? [])
+
+type OutlineMeta = ReflowChapterMeta & { level?: number }
+
+interface OutlineRow {
+  meta: OutlineMeta
+  depth: number
+  hasChildren: boolean
+  collapsed: boolean
+}
+
+const collapsedOutlines = reactive(new Set<number>())
+
+function outlineDepth(meta: OutlineMeta): number {
+  return Math.min(6, Math.max(1, Math.floor(Number(meta.level) || 1))) - 1
+}
+
+const outlineTree = computed(() => {
+  const list = metas.value
+  const depths = list.map(outlineDepth)
+  const parents = new Map<number, number | null>()
+  const hasChildren = new Set<number>()
+  const stack: Array<{ id: number; depth: number }> = []
+  list.forEach((meta, index) => {
+    const depth = depths[index]
+    while (stack.length > 0 && stack[stack.length - 1].depth >= depth) stack.pop()
+    parents.set(meta.index, stack.length > 0 ? stack[stack.length - 1].id : null)
+    stack.push({ id: meta.index, depth })
+    if (index + 1 < list.length && depths[index + 1] > depth) hasChildren.add(meta.index)
+  })
+  return { parents, hasChildren }
+})
+
+const outlineRows = computed<OutlineRow[]>(() => {
+  const rows: OutlineRow[] = []
+  const hidden = new Set<number>()
+  const { parents, hasChildren } = outlineTree.value
+  for (const meta of metas.value) {
+    const parent = parents.get(meta.index)
+    if (parent != null && (collapsedOutlines.has(parent) || hidden.has(parent))) {
+      hidden.add(meta.index)
+      continue
+    }
+    rows.push({
+      meta,
+      depth: outlineDepth(meta),
+      hasChildren: hasChildren.has(meta.index),
+      collapsed: collapsedOutlines.has(meta.index)
+    })
+  }
+  return rows
+})
+
+function toggleOutline(id: number): void {
+  if (collapsedOutlines.has(id)) collapsedOutlines.delete(id)
+  else collapsedOutlines.add(id)
+}
+
+function expandOutlineAncestors(chapterIndex: number): void {
+  let parent = outlineTree.value.parents.get(chapterIndex) ?? null
+  while (parent != null) {
+    collapsedOutlines.delete(parent)
+    parent = outlineTree.value.parents.get(parent) ?? null
+  }
+}
 
 const fontStyle = computed(() => ({
   '--rf-font-size': `${settings.settings.fontSize}px`,
@@ -713,6 +777,13 @@ watch(
   }
 )
 
+watch(
+  () => currentUnit.value?.chapterIndex,
+  (chapterIndex) => {
+    if (chapterIndex != null) expandOutlineAncestors(chapterIndex)
+  }
+)
+
 function onResize(): void {
   measure()
 }
@@ -902,16 +973,32 @@ window.addEventListener('resize', onResize)
 
         <div v-if="panel === 'outline'" class="rf-list scroll-thin">
           <div v-if="metas.length === 0" class="rf-empty">{{ COPY.reflow.outlineEmpty }}</div>
-          <button
-            v-for="meta in metas"
-            :key="meta.index"
-            class="rf-outline-item"
-            :class="{ current: currentUnit?.chapterIndex === meta.index }"
-            @click="jumpTo(meta.index, 0)"
+          <div
+            v-for="row in outlineRows"
+            :key="row.meta.index"
+            class="rf-outline-row"
+            :style="{ paddingLeft: `${6 + row.depth * 14}px` }"
           >
-            <span class="rf-outline-title">{{ meta.title }}</span>
-            <span class="rf-outline-page">{{ meta.startPage + 1 }}</span>
-          </button>
+            <button
+              v-if="row.hasChildren"
+              class="rf-outline-toggle"
+              :aria-label="COPY.pdf.outlineLevel"
+              :aria-expanded="!row.collapsed"
+              @click.stop="toggleOutline(row.meta.index)"
+            >
+              <AppIcon :name="row.collapsed ? 'chevronRight' : 'chevronDown'" :size="12" />
+            </button>
+            <span v-else class="rf-outline-toggle spacer" />
+            <button
+              class="rf-outline-label"
+              :class="{ current: currentUnit?.chapterIndex === row.meta.index, 'rf-outline-top': row.depth === 0 }"
+              :data-level="row.depth + 1"
+              @click="jumpTo(row.meta.index, 0)"
+            >
+              <span class="rf-outline-title">{{ row.meta.title }}</span>
+              <span class="rf-outline-page">{{ row.meta.startPage + 1 }}</span>
+            </button>
+          </div>
         </div>
 
         <div v-else-if="panel === 'search'" class="rf-search">
@@ -1356,7 +1443,29 @@ window.addEventListener('resize', onResize)
   overflow-y: auto;
   padding: 6px;
 }
-.rf-outline-item,
+.rf-outline-row {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding-right: 4px;
+}
+.rf-outline-toggle {
+  flex: none;
+  width: 20px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--text-tertiary);
+}
+.rf-outline-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.rf-outline-toggle.spacer {
+  pointer-events: none;
+}
 .rf-search-hit {
   display: flex;
   width: 100%;
@@ -1367,12 +1476,28 @@ window.addEventListener('resize', onResize)
   font-size: var(--text-xs);
   color: var(--text-secondary);
 }
-.rf-outline-item:hover,
-.rf-search-hit:hover {
+.rf-outline-label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  text-align: left;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+.rf-search-hit:hover,
+.rf-outline-label:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
-.rf-outline-item.current {
+.rf-outline-label.rf-outline-top {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.rf-outline-label.current {
   color: var(--accent-text);
   background: var(--bg-active);
 }

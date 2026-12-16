@@ -5,6 +5,7 @@ import TopBar from './components/shell/TopBar.vue'
 import ChatView from './components/chat/ChatView.vue'
 import ReadingView from './components/reading/ReadingView.vue'
 import PdfReader from './components/reading/PdfReader.vue'
+import ReflowView from './components/reading/ReflowView.vue'
 import Composer from './components/composer/Composer.vue'
 import SettingsModal from './components/settings/SettingsModal.vue'
 import AppIcon from './components/common/AppIcon.vue'
@@ -237,9 +238,13 @@ onUnmounted(() => {
     <section class="main">
       <TopBar />
       <PdfReader v-if="reading.open && reading.mode === 'pdf'" />
+      <ReflowView v-else-if="reading.open && reading.mode === 'reflow'" />
       <ReadingView v-else-if="reading.open" />
       <ChatView v-else />
-      <Composer v-if="!(reading.open && reading.mode === 'pdf')" :reading="reading.open" />
+      <Composer
+        v-if="!(reading.open && (reading.mode === 'pdf' || reading.mode === 'reflow'))"
+        :reading="reading.open"
+      />
     </section>
 
     <SettingsModal v-if="ui.settingsOpen" />

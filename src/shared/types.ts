@@ -1,6 +1,17 @@
 export type BookFormat = 'epub' | 'txt' | 'mobi' | 'azw3' | 'pdf'
 export type PdfViewMode = 'scroll' | 'single'
 export type PdfZoomMode = 'fit-width' | 'fit-page' | 'manual'
+export type ReadingMode = 'original' | 'reflow'
+export type ReflowRangeKind = 'all' | 'from-current' | 'range'
+export type ReflowJobStatus =
+  | 'queued'
+  | 'running'
+  | 'paused'
+  | 'completed'
+  | 'partial'
+  | 'failed'
+  | 'canceled'
+export type ReflowPageSource = 'text' | 'ocr' | 'failed'
 
 export interface Book {
   id: string
@@ -77,6 +88,13 @@ export interface Conversation {
   pdfScale: number
   pdfInvert: boolean
   pdfBookmarks: PdfBookmark[]
+  /** 上次有效阅读模式，首次打开为 original */
+  readingMode: ReadingMode
+  /** 重排阅读位置：章节索引 / 章节内字符偏移 */
+  reflowChapter: number
+  reflowOffset: number
+  /** 重排模式是否显示低置信度标记，默认关闭 */
+  reflowLowConfidence: boolean
 }
 
 export interface PdfBookmark {
@@ -85,6 +103,215 @@ export interface PdfBookmark {
   offset: number
   label: string
   createdAt: number
+  /** 重排模式书签额外记录正文位置，便于双向定位 */
+  reflowChapter?: number
+  reflowOffset?: number
+}
+
+export interface ReflowRange {
+  kind: ReflowRangeKind
+  /** 指定范围时的起始页（从 0 开始，含） */
+  startPage?: number
+  /** 指定范围时的结束页（从 0 开始，含） */
+  endPage?: number
+}
+
+export interface ReflowBlock {
+  type: 'heading' | 'paragraph' | 'image' | 'missing' | 'formula' | 'table'
+  /** 段落 / 标题 / 缺失提示文本 */
+  text?: string
+  /** 标题层级，1 为最高 */
+  level?: number
+  /** 来源 PDF 页码（从 0 开始） */
+  page: number
+  /** 归一化区域 [x, y, width, height]，取值 0–1 */
+  bbox?: [number, number, number, number]
+  /** 产物内图片标识 */
+  imageId?: string
+  width?: number
+  height?: number
+  /** OCR 平均置信度（0–1） */
+  confidence?: number
+  lowConfidence?: boolean
+  /** 正文内低置信度字符区间 [start, end] */
+  lowSpans?: [number, number][]
+  /** 缺失原因 */
+  reason?: string
+}
+
+export interface ReflowChapterMeta {
+  index: number
+  title: string
+  startPage: number
+  endPage: number
+  chars: number
+}
+
+export interface ReflowChapterContent extends ReflowChapterMeta {
+  blocks: ReflowBlock[]
+  totalChapters: number
+}
+
+export interface ReflowPageImage {
+  id: string
+  page: number
+  role: 'image' | 'formula' | 'table'
+  /** 归一化区域 */
+  x: number
+  y: number
+  width: number
+  height: number
+  widthPx: number
+  heightPx: number
+  file: string
+}
+
+export interface ReflowPageRecord {
+  page: number
+  source: ReflowPageSource
+  text: string
+  /** 逐行原始文本及归一化坐标 */
+  lines: {
+    text: string
+    x: number
+    y: number
+    width: number
+    height: number
+    size: number
+    confidence?: number | null
+  }[]
+  images: ReflowPageImage[]
+  confidence: number | null
+  lowConfidence: boolean
+  error: string | null
+  engine: string
+}
+
+export interface ReflowPagePlan {
+  page: number
+  needsOcr: boolean
+  textChars: number
+  hasImages: boolean
+  detectedAt: number
+}
+
+/** 需要由隐藏渲染窗口栅格化的页面区域（矢量插图、公式、复杂表格） */
+export interface ReflowVisualRequest {
+  role: 'image' | 'formula' | 'table'
+  /** 归一化区域 [x, y, width, height]，基于 Viewport（已包含页面旋转与 CropBox） */
+  region: [number, number, number, number]
+  /** 公式与表格使用 PNG 保证文字清晰，照片类使用 JPEG */
+  format: 'png' | 'jpeg'
+  /** 期望输出宽度（像素），渲染器会按页面尺寸与画布上限修正 */
+  targetWidth: number
+  /** 已由该区域图片覆盖的正文行索引，渲染成功后从正文中移除，避免重复 */
+  lineIndexes?: number[]
+}
+
+export interface ReflowDetection {
+  bookId: string
+  pages: number
+  textPages: number
+  ocrPages: number
+  failedPages: number
+  rangeStart: number
+  rangeEnd: number
+  estimatedBytes: number
+  detectedAt: number
+}
+
+export interface ReflowJob {
+  id: string
+  bookId: string
+  status: ReflowJobStatus
+  rangeStart: number
+  rangeEnd: number
+  cursor: number
+  total: number
+  processed: number
+  ocrPages: number
+  failedPages: number
+  lowConfPages: number
+  error: string | null
+  version: string | null
+  createdAt: number
+  updatedAt: number
+}
+
+export interface ReflowStatus {
+  bookId: string
+  hasArtifact: boolean
+  version: string | null
+  stale: boolean
+  rangeStart: number
+  rangeEnd: number
+  pages: number
+  chapters: number
+  chars: number
+  bytes: number
+  ocrPages: number
+  textPages: number
+  failedPages: number
+  lowConfPages: number
+  hasOcrData: boolean
+  ocrBytes: number
+  sourceSize: number
+  sourceMtime: number
+  artifactAt: number
+  job: ReflowJob | null
+  lastError: string | null
+}
+
+export interface ReflowEstimate {
+  bookId: string
+  rangeStart: number
+  rangeEnd: number
+  pages: number
+  textPages: number
+  ocrPages: number
+  failedPages: number
+  estimatedBytes: number
+  freeBytes: number
+  requiredBytes: number
+  enough: boolean
+  detected: boolean
+  detection: ReflowDetection | null
+}
+
+export interface ReflowStartOptions {
+  range: ReflowRange
+  /** 忽略已有文本层，强制全部页面 OCR */
+  forceOcr?: boolean
+}
+
+export interface ReflowAnchor {
+  chapterIndex: number
+  charOffset: number
+  page: number
+  offset: number
+}
+
+export interface ReflowSearchHit {
+  chapterIndex: number
+  title: string
+  offset: number
+  snippet: string
+  page: number
+}
+
+export interface ReflowDetectProgress {
+  bookId: string
+  done: number
+  total: number
+}
+
+export interface ReflowProgress {
+  mode: ReadingMode
+  chapterIndex: number
+  charOffset: number
+  page: number
+  offset: number
+  lowConfidence?: boolean
 }
 
 export interface PdfProgress {
@@ -365,6 +592,31 @@ export interface JingyuApi {
     saveBookmarks(conversationId: string, bookmarks: PdfBookmark[]): Promise<Conversation>
     thumbnail(bookId: string): Promise<string | null>
     saveThumbnail(bookId: string, dataUrl: string): Promise<void>
+  }
+  reflow: {
+    status(bookId: string): Promise<ReflowStatus>
+    detect(bookId: string, range: ReflowRange): Promise<ReflowDetection>
+    estimate(bookId: string, range: ReflowRange): Promise<ReflowEstimate>
+    start(bookId: string, options: ReflowStartOptions): Promise<ReflowJob>
+    pause(bookId: string): Promise<ReflowJob | null>
+    resume(bookId: string): Promise<ReflowJob | null>
+    cancel(bookId: string): Promise<ReflowJob | null>
+    retry(bookId: string): Promise<ReflowJob | null>
+    regenerate(bookId: string, options: ReflowStartOptions): Promise<ReflowJob>
+    job(bookId: string): Promise<ReflowJob | null>
+    chapters(bookId: string): Promise<ReflowChapterMeta[]>
+    chapter(bookId: string, index: number): Promise<ReflowChapterContent | null>
+    image(bookId: string, imageId: string): Promise<string | null>
+    locate(bookId: string, page: number, offset: number): Promise<ReflowAnchor>
+    original(bookId: string, chapterIndex: number, charOffset: number): Promise<ReflowAnchor>
+    saveProgress(conversationId: string, progress: ReflowProgress): Promise<Conversation>
+    search(bookId: string, query: string): Promise<ReflowSearchHit[]>
+    exportEpub(bookId: string): Promise<{ path: string | null; pages: number; chapters: number }>
+    cleanupOcr(bookId: string): Promise<ReflowStatus>
+    cleanupArtifacts(bookId: string): Promise<ReflowStatus>
+    info(bookId: string): Promise<ReflowStatus>
+    onProgress(callback: (status: ReflowStatus) => void): () => void
+    onDetect(callback: (progress: ReflowDetectProgress) => void): () => void
   }
   settings: {
     get(): Promise<Settings>

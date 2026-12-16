@@ -22,16 +22,21 @@
     "dist:dir": "electron-vite build && electron-builder --dir",
     "e2e": "electron-vite build && electron scripts/e2e.cjs",
     "e2e:mobi": "electron-vite build && electron scripts/e2e-mobi.cjs",
-    "e2e:pdf": "electron-vite build && electron scripts/e2e-pdf.cjs"
+    "e2e:pdf": "electron-vite build && electron scripts/e2e-pdf.cjs",
+    "e2e:render": "electron-vite build && electron scripts/e2e-render.cjs",
+    "fixtures:render": "node scripts/make-vector-pdf.cjs"
   },
   "dependencies": {
+    "@napi-rs/canvas": "0.1.65",
     "better-sqlite3": "^11.7.0",
     "chardet": "^2.0.0",
     "cheerio": "1.0.0-rc.12",
     "iconv-lite": "^0.6.3",
     "jszip": "^3.10.1",
+    "onnxruntime-node": "1.23.2",
     "pdfjs-dist": "4.10.38",
     "pinia": "^2.3.0",
+    "ppu-paddle-ocr": "6.9.0",
     "vue": "^3.5.13"
   },
   "devDependencies": {

@@ -1465,9 +1465,40 @@ function activeArtifact(bookId: string): ReflowArtifact {
   return artifact
 }
 
-export function chapters(bookId: string): ReflowChapterMeta[] {
+const chapterLevelCache = new Map<string, Map<number, number>>()
+
+async function artifactChapterLevels(artifact: ReflowArtifact): Promise<Map<number, number>> {
+  const key = `${artifact.bookId}:${artifact.version}`
+  const cached = chapterLevelCache.get(key)
+  if (cached) return cached
+  const levels = new Map<number, number>()
+  try {
+    const raw = await fs.readFile(join(artifact.dir, 'content.json'), 'utf8')
+    const parsed = JSON.parse(raw) as {
+      chapters?: Array<{ index?: number; level?: number }>
+    }
+    for (const chapter of parsed.chapters ?? []) {
+      if (typeof chapter.index !== 'number' || !Number.isFinite(chapter.index)) continue
+      const rawLevel = Math.floor(Number(chapter.level ?? 1))
+      levels.set(chapter.index, Math.min(6, Math.max(1, Number.isFinite(rawLevel) ? rawLevel : 1)))
+    }
+  } catch {
+    /* 缺少 content.json 时回退为一级目录 */
+  }
+  chapterLevelCache.set(key, levels)
+  return levels
+}
+
+export async function chapters(
+  bookId: string
+): Promise<Array<ReflowChapterMeta & { level: number }>> {
   const artifact = activeArtifact(bookId)
-  return reflowRepo.listChapters(bookId, artifact.version)
+  const metas = reflowRepo.listChapters(bookId, artifact.version)
+  const levels = await artifactChapterLevels(artifact)
+  return metas.map((meta) => ({
+    ...meta,
+    level: levels.get(meta.index) ?? 1
+  }))
 }
 
 export function chapter(bookId: string, index: number): ReflowChapterContent | null {

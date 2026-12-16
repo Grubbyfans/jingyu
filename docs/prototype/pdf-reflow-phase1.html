@@ -1,0 +1,682 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>静鱼 · PDF OCR 与重排 · 阶段 1 原型</title>
+<style>
+  :root {
+    --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    --rail-width: 56px; --panel-width: 252px; --titlebar-height: 52px;
+    --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px;
+    --radius-xs: 6px; --radius-sm: 8px; --radius-md: 10px; --radius-lg: 14px; --radius-pill: 999px;
+    --text-2xs: 11px; --text-xs: 12px; --text-sm: 13px; --text-base: 14px; --text-md: 15px; --text-lg: 17px; --text-xl: 20px;
+    --control-h-sm: 28px; --control-h: 32px;
+    --dur-fast: 120ms; --dur-normal: 180ms; --dur-slow: 260ms;
+    --ease: cubic-bezier(0.32, 0.72, 0, 1);
+    --z-dialog: 90; --z-toast: 95; --z-menu: 80;
+  }
+  [data-theme='light'] {
+    color-scheme: light;
+    --bg-app: #f3f3f1; --bg-sidebar: #f3f3f1; --bg-main: #fff; --bg-elevated: #fff;
+    --bg-inset: #f5f5f3; --bg-inset-strong: #ececea; --bg-hover: rgba(17,17,16,.05);
+    --bg-active: rgba(17,17,16,.085); --bg-selected: #e8e8e4; --bg-code: #f5f5f3;
+    --bg-overlay: rgba(18,18,17,.3); --bg-control: #fff; --bg-control-hover: #f4f4f2;
+    --text-primary: #161615; --text-secondary: #61615d; --text-tertiary: #8c8c86; --text-quaternary: #a8a8a2;
+    --text-inverse: #fff; --border: #e6e6e2; --border-strong: #d7d7d2; --border-subtle: #eeeeeb;
+    --accent: #2f7ef0; --accent-hover: #1f6fe0; --accent-soft: rgba(47,126,240,.12); --accent-text: #1f6fe0;
+    --danger: #cf3d3d; --danger-soft: rgba(207,61,61,.11); --success: #2c9660; --warning: #a97613;
+    --shadow-xs: 0 1px 1px rgba(0,0,0,.04); --shadow-sm: 0 1px 2px rgba(0,0,0,.06);
+    --shadow-md: 0 8px 24px rgba(0,0,0,.1); --shadow-lg: 0 20px 56px rgba(0,0,0,.16);
+    --scrollbar: rgba(0,0,0,.16); --focus-ring: 0 0 0 3px rgba(47,126,240,.18);
+  }
+  [data-theme='dark'] {
+    color-scheme: dark;
+    --bg-app: #1c1c1b; --bg-sidebar: #1c1c1b; --bg-main: #222221; --bg-elevated: #2a2a28;
+    --bg-inset: #272725; --bg-inset-strong: #333330; --bg-hover: rgba(255,255,255,.06);
+    --bg-active: rgba(255,255,255,.1); --bg-selected: #30302e; --bg-code: #2b2b29;
+    --bg-overlay: rgba(0,0,0,.52); --bg-control: #2a2a28; --bg-control-hover: #34342f;
+    --text-primary: #ececea; --text-secondary: #aeaea8; --text-tertiary: #85857f; --text-quaternary: #6c6c67;
+    --text-inverse: #161615; --border: #343431; --border-strong: #454541; --border-subtle: #2c2c2a;
+    --accent: #4a90f7; --accent-hover: #6aa3f8; --accent-soft: rgba(74,144,247,.18); --accent-text: #8bb6f9;
+    --danger: #f07070; --danger-soft: rgba(240,112,112,.16); --success: #5dbf8d; --warning: #dcae56;
+    --shadow-xs: 0 1px 1px rgba(0,0,0,.3); --shadow-sm: 0 1px 2px rgba(0,0,0,.32);
+    --shadow-md: 0 8px 24px rgba(0,0,0,.42); --shadow-lg: 0 20px 56px rgba(0,0,0,.55);
+    --scrollbar: rgba(255,255,255,.18); --focus-ring: 0 0 0 3px rgba(74,144,247,.22);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; font-family: var(--font-sans); background: var(--bg-app); color: var(--text-primary);
+    font-size: var(--text-base); -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  .app { display: flex; height: 100vh; overflow: hidden; }
+  .rail {
+    width: var(--rail-width); flex: none; display: flex; flex-direction: column; align-items: center;
+    gap: var(--space-2); padding-top: 62px; background: var(--bg-sidebar); border-right: 1px solid var(--border-subtle);
+  }
+  .rail .dot { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; color: var(--text-tertiary); }
+  .rail .dot.on { background: var(--bg-selected); color: var(--text-primary); }
+  .rail .dot svg { width: 16px; height: 16px; }
+  .side {
+    width: var(--panel-width); flex: none; padding: 62px var(--space-3) var(--space-4);
+    background: var(--bg-sidebar); border-right: 1px solid var(--border-subtle); overflow: auto;
+  }
+  .side h4 { margin: 0 0 10px 8px; font-size: var(--text-xs); font-weight: 600; color: var(--text-tertiary); }
+  .side .item { display: flex; gap: 8px; align-items: center; padding: 8px; border-radius: 8px; font-size: var(--text-sm); color: var(--text-secondary); }
+  .side .item.sel { background: var(--bg-selected); color: var(--text-primary); }
+  .side .thumb { width: 26px; height: 34px; border-radius: 4px; background: var(--bg-inset-strong); flex: none; display: grid; place-items: center; font-size: 9px; color: var(--text-tertiary); }
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg-main); position: relative; overflow: hidden; }
+  .titlebar {
+    height: var(--titlebar-height); flex: none; display: flex; align-items: center; gap: 10px;
+    padding: 0 var(--space-4); border-bottom: 1px solid var(--border-subtle); background: var(--bg-app);
+  }
+  .titlebar .book { font-size: var(--text-sm); font-weight: 600; }
+  .titlebar .sub { font-size: var(--text-xs); color: var(--text-tertiary); }
+  .spacer { flex: 1; }
+  .theme-btn, .ghost-btn {
+    height: var(--control-h-sm); padding: 0 10px; border-radius: 8px; font-size: var(--text-xs);
+    color: var(--text-secondary); border: 1px solid var(--border); background: var(--bg-control);
+  }
+  .screen { flex: 1; min-height: 0; position: relative; display: none; }
+  .screen.on { display: block; }
+  .scroller { position: absolute; inset: 0; overflow: auto; }
+  .scroller::-webkit-scrollbar { width: 8px; }
+  .scroller::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 8px; }
+
+  /* PDF page mock */
+  .pdf-stage { padding: 74px 0 60px; background: var(--bg-inset); min-height: 100%; }
+  .pdf-page {
+    width: min(720px, 88%); aspect-ratio: 1 / 1.414; margin: 0 auto; background: #fff; color: #1c1a17;
+    box-shadow: var(--shadow-md); border: 1px solid var(--border); padding: 8.5% 9%; position: relative;
+  }
+  [data-theme='dark'] .pdf-page { filter: brightness(.92); }
+  .pdf-page h3 { margin: 0 0 26px; font-size: 19px; font-weight: 600; letter-spacing: .02em; }
+  .pdf-page .ln { height: 11px; border-radius: 2px; background: #e2ded4; margin: 0 0 13px; }
+  .pdf-page .ln.w85 { width: 85%; } .pdf-page .ln.w70 { width: 70%; } .pdf-page .ln.w95 { width: 95%; }
+  .pdf-page .ln.dark { background: #c9c3b5; }
+  .pdf-page .hl { position: absolute; left: 9%; right: 9%; height: 44px; background: rgba(47,126,240,.14); border: 1px solid rgba(47,126,240,.4); border-radius: 4px; top: 61%; display: none; }
+  .pdf-page.show-hl .hl { display: block; }
+  .pdf-page .page-no { position: absolute; bottom: 5%; left: 0; right: 0; text-align: center; font-size: 11px; color: #8b8578; }
+
+  /* floating toolbar */
+  .floating-toolbar {
+    position: absolute; z-index: 6; top: 12px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 6px; padding: 5px 7px; border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--bg-elevated) 92%, transparent); border: 1px solid var(--border);
+    box-shadow: var(--shadow-md); backdrop-filter: blur(8px); max-width: calc(100% - 24px); overflow-x: auto;
+  }
+  .floating-toolbar::-webkit-scrollbar { display: none; }
+  .tg { display: flex; align-items: center; gap: 2px; padding: 0 4px; }
+  .tg + .tg { border-left: 1px solid var(--border-subtle); }
+  .pt-btn { width: 26px; height: 26px; border-radius: 7px; display: inline-grid; place-items: center; color: var(--text-secondary); }
+  .pt-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .pt-btn.on { color: var(--accent-text); background: var(--bg-active); }
+  .pt-btn svg { width: 15px; height: 15px; }
+  .pt-text { height: 26px; padding: 0 8px; border-radius: 7px; font-size: var(--text-2xs); color: var(--text-secondary); white-space: nowrap; }
+  .pt-text:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .pt-text.on { color: var(--accent-text); background: var(--bg-active); }
+  .pt-pages { display: flex; align-items: center; gap: 1px; }
+  .pt-page-input {
+    width: 46px; height: 26px; text-align: center; font-size: var(--text-xs); color: var(--text-primary);
+    background: var(--bg-inset); border: 1px solid transparent; border-radius: 6px; font-variant-numeric: tabular-nums;
+  }
+  .pt-total, .pt-zoom { font-size: var(--text-2xs); color: var(--text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pt-zoom { min-width: 40px; text-align: center; }
+  .seg {
+    display: inline-flex; height: 26px; padding: 2px; border-radius: 8px; background: var(--bg-inset);
+    position: relative; gap: 2px;
+  }
+  .seg button { height: 22px; padding: 0 10px; border-radius: 6px; font-size: var(--text-2xs); color: var(--text-secondary); display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; white-space: nowrap; }
+  .tg { flex: 0 0 auto; }
+  .seg button.on { background: var(--bg-control); color: var(--text-primary); box-shadow: var(--shadow-sm); font-weight: 600; }
+  .idx-dot { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
+  .idx-dot.warn { background: var(--warning); }
+
+  /* modal */
+  .overlay { position: absolute; inset: 0; z-index: var(--z-dialog); background: var(--bg-overlay); display: none; align-items: center; justify-content: center; padding: 24px; }
+  .overlay.on { display: flex; animation: fade var(--dur-normal) var(--ease); }
+  @keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+  .dialog {
+    width: min(480px, 100%); background: var(--bg-elevated); border: 1px solid var(--border);
+    border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); padding: 18px 20px 16px;
+    animation: pop var(--dur-normal) var(--ease);
+  }
+  @keyframes pop { from { transform: scale(.98); opacity: .6 } to { transform: scale(1); opacity: 1 } }
+  .dialog-head { display: flex; align-items: center; margin-bottom: 12px; }
+  .dialog-head h3 { margin: 0; font-size: var(--text-md); font-weight: 620; }
+  .dialog-head .x { margin-left: auto; width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; color: var(--text-tertiary); }
+  .dialog-head .x:hover { background: var(--bg-hover); }
+  .meta { font-size: var(--text-xs); color: var(--text-secondary); line-height: 1.7; margin-bottom: 14px; }
+  .field-label { font-size: var(--text-2xs); color: var(--text-tertiary); margin: 14px 0 7px; }
+  .radio-row { display: flex; flex-direction: column; gap: 6px; }
+  .radio {
+    display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 9px; border-radius: 8px;
+    border: 1px solid transparent; font-size: var(--text-sm); color: var(--text-secondary); cursor: pointer;
+  }
+  .radio:hover { background: var(--bg-hover); }
+  .radio.on { border-color: var(--border); background: var(--bg-inset); color: var(--text-primary); }
+  .radio .mark { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--border-strong); display: grid; place-items: center; flex: none; }
+  .radio.on .mark { border-color: var(--accent); }
+  .radio.on .mark::after { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  .range-inputs { margin-left: 22px; display: none; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--text-tertiary); }
+  .radio-row.range .range-inputs { display: flex; }
+  .mini-input { width: 48px; height: 24px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-control); color: var(--text-primary); font-size: var(--text-xs); text-align: center; }
+  .info-list { margin-top: 14px; padding: 10px 12px; border-radius: 9px; background: var(--bg-inset); font-size: var(--text-xs); color: var(--text-secondary); line-height: 1.8; }
+  .info-list b { color: var(--text-primary); font-weight: 600; }
+  .hint { display: flex; gap: 7px; margin-top: 12px; font-size: var(--text-2xs); color: var(--text-tertiary); line-height: 1.6; }
+  .dialog-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .btn { height: var(--control-h); padding: 0 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-control); font-size: var(--text-sm); color: var(--text-primary); }
+  .btn:hover { background: var(--bg-control-hover); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: var(--accent-hover); }
+  .btn.sm { height: 26px; padding: 0 10px; font-size: var(--text-xs); }
+  .btn.danger { color: var(--danger); border-color: var(--border); }
+  .btn.danger:hover { background: var(--danger-soft); }
+
+  /* job capsule + panel */
+  .capsule {
+    position: absolute; z-index: 7; right: 16px; bottom: 16px; display: flex; align-items: center; gap: 9px;
+    height: 38px; padding: 0 8px 0 12px; border-radius: var(--radius-pill); background: var(--bg-elevated);
+    border: 1px solid var(--border); box-shadow: var(--shadow-md); font-size: var(--text-xs); color: var(--text-secondary);
+  }
+  .capsule .spin { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--accent-soft); border-top-color: var(--accent); animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg) } }
+  .capsule.hidden { display: none; }
+  .capsule b { color: var(--text-primary); font-weight: 600; }
+  .capsule .cap-btn { height: 24px; padding: 0 8px; border-radius: 6px; font-size: var(--text-2xs); color: var(--text-secondary); }
+  .capsule .cap-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .job-panel {
+    position: absolute; z-index: 8; right: 16px; bottom: 62px; width: 360px; background: var(--bg-elevated);
+    border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-lg); padding: 14px 16px;
+    display: none; animation: pop var(--dur-fast) var(--ease);
+  }
+  .job-panel.on { display: block; }
+  .job-panel h4 { margin: 0 0 10px; font-size: var(--text-sm); font-weight: 620; display: flex; align-items: center; }
+  .job-panel h4 .x { margin-left: auto; color: var(--text-tertiary); }
+  .job-row { display: flex; justify-content: space-between; font-size: var(--text-xs); color: var(--text-secondary); margin: 7px 0; }
+  .job-row b { color: var(--text-primary); font-weight: 600; }
+  .bar { height: 4px; border-radius: 999px; background: var(--bg-inset-strong); overflow: hidden; margin: 10px 0 4px; }
+  .bar > i { display: block; height: 100%; width: 37%; border-radius: 999px; background: var(--accent); transition: width var(--dur-normal) linear; }
+  .fail-line { display: flex; align-items: center; gap: 6px; font-size: var(--text-2xs); color: var(--warning); margin-top: 8px; }
+  .fail-line .retry { margin-left: auto; color: var(--accent-text); font-size: var(--text-2xs); }
+  .job-actions { display: flex; gap: 8px; margin-top: 12px; }
+  .job-actions .btn { flex: 1; height: 28px; font-size: var(--text-xs); }
+
+  /* reflow reading */
+  .rd-view { position: absolute; inset: 0; background: var(--bg-main); }
+  .rd-scroller { height: 100%; overflow: auto; padding: 72px 0 80px; }
+  .rd-content { max-width: min(92%, 760px); margin: 0 auto; padding: 0 32px; }
+  .rd-chapter { display: flex; align-items: baseline; gap: 10px; padding: 8px 0 18px; }
+  .rd-chapter h2 { margin: 0; font-size: 17px; font-weight: 620; }
+  .rd-chapter span { font-size: var(--text-2xs); color: var(--text-quaternary); }
+  .rd-para {
+    position: relative; margin: 0 0 .95em; font-size: 15px; line-height: 1.78; color: var(--text-primary);
+    letter-spacing: .01em;
+  }
+  .rd-para.low::before {
+    content: ''; position: absolute; left: -14px; top: .35em; bottom: .35em; width: 3px; border-radius: 3px;
+    background: color-mix(in srgb, var(--warning) 60%, transparent); display: none;
+  }
+  body.show-low .rd-para.low::before { display: block; }
+  .fig-ph {
+    margin: 18px 0; padding: 22px; border: 1px dashed var(--border-strong); border-radius: var(--radius-md);
+    background: var(--bg-inset); text-align: center; font-size: var(--text-xs); color: var(--text-tertiary);
+  }
+  .fig-ph b { display: block; margin-bottom: 6px; color: var(--text-secondary); font-size: var(--text-sm); font-weight: 600; }
+  .fig-ph button { color: var(--accent-text); font-size: var(--text-xs); margin-top: 6px; }
+  .rd-note {
+    margin-top: 26px; padding: 12px 14px; border-radius: var(--radius-md); background: var(--warning);
+    color: #fff; font-size: var(--text-xs); line-height: 1.7; display: flex; gap: 8px; align-items: center;
+  }
+  .rd-note button { margin-left: auto; color: #fff; text-decoration: underline; white-space: nowrap; }
+  .back-bar {
+    position: absolute; z-index: 9; top: 58px; left: 50%; transform: translateX(-50%);
+    display: none; align-items: center; gap: 10px; height: 34px; padding: 0 8px 0 14px;
+    border-radius: var(--radius-pill); background: var(--text-primary); color: var(--bg-main);
+    box-shadow: var(--shadow-md); font-size: var(--text-xs);
+  }
+  .back-bar.on { display: flex; }
+  .back-bar button { height: 24px; padding: 0 10px; border-radius: 999px; background: rgba(255,255,255,.16); color: inherit; font-size: var(--text-2xs); }
+
+  /* settings */
+  .settings { position: absolute; inset: 0; background: var(--bg-overlay); display: none; padding: 40px; z-index: 20; }
+  .settings.on { display: flex; align-items: flex-start; justify-content: center; }
+  .set-card { width: min(880px, 100%); height: min(620px, 100%); background: var(--bg-elevated); border-radius: var(--radius-lg); border: 1px solid var(--border); box-shadow: var(--shadow-lg); display: flex; overflow: hidden; }
+  .set-nav { width: 180px; flex: none; padding: 14px 10px; border-right: 1px solid var(--border-subtle); background: var(--bg-panel, transparent); }
+  .set-nav .it { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; font-size: var(--text-sm); color: var(--text-secondary); }
+  .set-nav .it.on { background: var(--bg-selected); color: var(--text-primary); }
+  .set-body { flex: 1; padding: 18px 22px; overflow: auto; }
+  .set-body h3 { margin: 0 0 4px; font-size: var(--text-md); }
+  .book-card { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); margin-top: 12px; overflow: visible; }
+  .book-head { display: flex; align-items: center; gap: 12px; padding: 12px; }
+  .book-badge { width: 36px; height: 46px; border-radius: 5px; background: var(--bg-inset-strong); display: grid; place-items: center; font-size: 9px; color: var(--text-tertiary); flex: none; }
+  .book-info { min-width: 0; }
+  .book-info .t { font-size: var(--text-sm); font-weight: 600; }
+  .book-info .m { margin-top: 3px; font-size: var(--text-2xs); color: var(--text-tertiary); }
+  .book-body { border-top: 1px solid var(--border-subtle); padding: 12px; background: var(--bg-inset); }
+  .book-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .menu-wrap { position: relative; }
+  .menu {
+    position: absolute; z-index: var(--z-menu); top: calc(100% + 6px); left: 0; min-width: 212px;
+    padding: 5px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-md);
+    box-shadow: var(--shadow-md); display: none;
+  }
+  .menu.on { display: block; }
+  .menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 9px; border-radius: 6px; font-size: var(--text-xs); color: var(--text-secondary); text-align: left; }
+  .menu button:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .menu button.danger { color: var(--danger); }
+  .menu .sep { height: 1px; margin: 4px 6px; background: var(--border-subtle); }
+  .menu .size { margin-left: auto; color: var(--text-quaternary); font-size: var(--text-2xs); }
+
+  .toast {
+    position: fixed; z-index: var(--z-toast); left: 50%; bottom: 28px; transform: translate(-50%, 12px);
+    padding: 9px 14px; border-radius: 9px; background: var(--text-primary); color: var(--bg-main);
+    font-size: var(--text-xs); box-shadow: var(--shadow-md); opacity: 0; pointer-events: none;
+    transition: all var(--dur-normal) var(--ease);
+  }
+  .toast.on { opacity: 1; transform: translate(-50%, 0); }
+  .proto-nav {
+    position: fixed; z-index: 50; left: 50%; top: 10px; transform: translateX(-50%);
+    display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--bg-elevated);
+    border: 1px solid var(--border); box-shadow: var(--shadow-sm);
+  }
+  .proto-nav button { height: 26px; padding: 0 12px; border-radius: 999px; font-size: var(--text-2xs); color: var(--text-secondary); }
+  .proto-nav button.on { background: var(--accent); color: #fff; }
+  .proto-tip { position: fixed; z-index: 50; right: 14px; bottom: 14px; font-size: 11px; color: var(--text-quaternary); }
+</style>
+</head>
+<body>
+<div class="proto-nav" role="tablist" aria-label="原型界面切换">
+  <button data-go="original" class="on">原版与首次处理</button>
+  <button data-go="progress">后台进度</button>
+  <button data-go="reflow">重排阅读</button>
+  <button data-go="manage">书籍管理</button>
+</div>
+<div class="proto-tip">阶段 1 交互原型 · 状态与真实行为无关</div>
+
+<div class="app">
+  <aside class="rail">
+    <div class="dot" title="对话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M21 12a8 8 0 0 1-8 8H7l-4 3 1-4.5A8 8 0 1 1 21 12Z"/></svg></div>
+    <div class="dot on" title="文档"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/></svg></div>
+    <div class="dot" title="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></div>
+  </aside>
+
+  <aside class="side">
+    <h4>文档</h4>
+    <div class="item sel"><span class="thumb">PDF</span><span>静鱼阅读器测试</span></div>
+    <div class="item"><span class="thumb">EPUB</span><span>长夜将尽</span></div>
+    <div class="item"><span class="thumb">TXT</span><span>读书笔记合集</span></div>
+    <h4 style="margin-top:20px">最近会话</h4>
+    <div class="item"><span class="thumb">·</span><span>第一章 · 阅读</span></div>
+    <div class="item"><span class="thumb">·</span><span>第三章 · 摘录</span></div>
+  </aside>
+
+  <main class="main">
+    <div class="titlebar">
+      <div>
+        <div class="book">静鱼阅读器测试</div>
+        <div class="sub">PDF · 320 页 · 本地</div>
+      </div>
+      <span class="spacer"></span>
+      <button class="theme-btn" id="themeBtn">切换暗色</button>
+      <button class="ghost-btn" id="settingsBtn">设置</button>
+    </div>
+
+    <!-- 1. 原版 + 首次处理 -->
+    <section class="screen on" data-screen="original">
+      <div class="scroller">
+        <div class="pdf-stage">
+          <div class="pdf-page">
+            <h3>第一章　静鱼阅读器测试</h3>
+            <div class="ln dark" style="width:52%"></div>
+            <div class="ln w95"></div><div class="ln w85"></div><div class="ln w95"></div>
+            <div class="ln w70"></div><div class="ln w95"></div><div class="ln w85"></div>
+            <div class="ln w95"></div><div class="ln w70"></div><div class="ln w95"></div>
+            <div class="ln w85"></div><div class="ln w95"></div><div class="ln w70"></div>
+            <div class="ln w95"></div><div class="ln w85"></div><div class="ln w95"></div>
+            <div class="ln w70"></div><div class="ln w95"></div><div class="ln w85"></div>
+            <div class="page-no">12 / 320</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="floating-toolbar no-drag">
+        <div class="tg">
+          <div class="seg" role="group" aria-label="阅读模式">
+            <button class="on" aria-pressed="true">原版</button>
+            <button id="toReflowBtn">重排 <span class="idx-dot"></span></button>
+          </div>
+        </div>
+        <div class="tg">
+          <button class="pt-btn on" title="连续滚动"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/></svg></button>
+          <button class="pt-btn" title="单页翻页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/></svg></button>
+        </div>
+        <div class="tg pt-pages">
+          <button class="pt-btn" title="上一页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m14 6-6 6 6 6"/></svg></button>
+          <input class="pt-page-input" value="12" aria-label="页码" />
+          <span class="pt-total">/ 320</span>
+          <button class="pt-btn" title="下一页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m10 6 6 6-6 6"/></svg></button>
+        </div>
+        <div class="tg">
+          <button class="pt-btn" title="PDF 目录"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></button>
+          <button class="pt-btn" title="搜索"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg></button>
+          <button class="pt-btn" title="书签"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M7 3h10v18l-5-4-5 4V3Z"/></svg></button>
+        </div>
+        <div class="tg">
+          <button class="pt-btn" title="缩小"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 12h12"/></svg></button>
+          <span class="pt-zoom">100%</span>
+          <button class="pt-btn" title="放大"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 6v12M6 12h12"/></svg></button>
+          <button class="pt-text on">适应宽度</button>
+          <button class="pt-text">适应页面</button>
+        </div>
+        <button class="pt-btn" title="夜间反色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"/></svg></button>
+      </div>
+
+      <div class="overlay" id="firstRun">
+        <div class="dialog" role="dialog" aria-labelledby="frTitle">
+          <div class="dialog-head"><h3 id="frTitle">生成重排版本</h3><button class="x" data-close="firstRun">✕</button></div>
+          <div class="meta">《静鱼阅读器测试》 · 320 页 · 预计包含 96 页扫描页</div>
+          <div class="field-label">处理范围</div>
+          <div class="radio-row" id="scopeRow">
+            <div class="radio on" data-scope="all"><span class="mark"></span><span>全书 320 页</span></div>
+            <div class="radio" data-scope="from"><span class="mark"></span><span>当前页起 309 页</span></div>
+            <div class="radio" data-scope="range"><span class="mark"></span><span>指定范围</span>
+              <span class="range-inputs"><input class="mini-input" value="1" aria-label="起始页" /> – <input class="mini-input" value="320" aria-label="结束页" /></span>
+            </div>
+          </div>
+          <div class="info-list">
+            <div><b>需要本地 OCR：</b>是（96 页无文本层）</div>
+            <div><b>预计磁盘占用：</b>约 38 MB（OCR 数据 + 重排）</div>
+            <div><b>预计耗时：</b>无法准确估算，将在后台逐页进行</div>
+          </div>
+          <div class="hint"><span>ⓘ</span><span>原版 PDF 不会被修改；生成期间可继续阅读，离开书籍也不会中断任务。</span></div>
+          <div class="dialog-foot">
+            <button class="btn" data-close="firstRun">取消</button>
+            <button class="btn primary" id="startJob">开始生成</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 后台进度 -->
+    <section class="screen" data-screen="progress">
+      <div class="scroller">
+        <div class="pdf-stage">
+          <div class="pdf-page">
+            <h3>第十二章　扫描页</h3>
+            <div class="ln w95"></div><div class="ln w85"></div><div class="ln w95"></div><div class="ln w70"></div>
+            <div class="ln w95"></div><div class="ln w85"></div><div class="ln w95"></div><div class="ln w70"></div>
+            <div class="ln w95"></div><div class="ln w85"></div><div class="ln w95"></div><div class="ln w70"></div>
+            <div class="page-no">119 / 320</div>
+          </div>
+        </div>
+      </div>
+      <div class="floating-toolbar">
+        <div class="tg">
+          <div class="seg">
+            <button class="on" aria-pressed="true">原版</button>
+            <button id="progressReflow">重排 <span class="spin" style="width:11px;height:11px;border-width:1.5px"></span></button>
+          </div>
+        </div>
+        <div class="tg pt-pages">
+          <button class="pt-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m14 6-6 6 6 6"/></svg></button>
+          <input class="pt-page-input" value="119" aria-label="页码" />
+          <span class="pt-total">/ 320</span>
+          <button class="pt-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m10 6 6 6-6 6"/></svg></button>
+        </div>
+        <div class="tg">
+          <button class="pt-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></button>
+          <button class="pt-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg></button>
+        </div>
+      </div>
+
+      <div class="capsule" id="capsule" role="status" aria-live="polite">
+        <span class="spin"></span>
+        <span>重排生成中 · 识别 <b id="capDone">128</b>/320 页</span>
+        <button class="cap-btn" id="capPause">暂停</button>
+        <button class="cap-btn" id="capOpen">详情</button>
+      </div>
+
+      <div class="job-panel" id="jobPanel">
+        <h4>重排生成中 <button class="x" id="jobClose">✕</button></h4>
+        <div class="job-row"><span>阶段</span><b id="jobStage">OCR 识别（扫描页 112/210）</b></div>
+        <div class="bar"><i id="jobBar"></i></div>
+        <div class="job-row"><span>已处理</span><b id="jobDone">118 / 320 页 · 失败 2 页</b></div>
+        <div class="job-row"><span>预计剩余</span><span>无法准确估算</span></div>
+        <div class="fail-line">⚠ 第 45 页：图像解码失败<button class="retry" id="retryPage">重试</button></div>
+        <div class="job-actions">
+          <button class="btn" id="jobPause">暂停</button>
+          <button class="btn danger" id="jobCancel">取消任务</button>
+          <button class="btn primary" id="jobBg">后台运行</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 重排阅读 -->
+    <section class="screen" data-screen="reflow">
+      <div class="rd-view">
+        <div class="rd-scroller">
+          <div class="rd-content">
+            <div class="rd-chapter"><h2>第一章　静鱼阅读器测试</h2><span>第 1 / 18 章</span></div>
+            <p class="rd-para">这是一段用于验证 OCR 识别准确率的中文简体正文。阅读器需要把扫描页中的文字按阅读顺序还原为段落，并保留标点、数字 2026 与英文单词 JingYu Reader。</p>
+            <p class="rd-para low">第二段測試繁體中文：靜魚閱讀器支援掃描版 PDF，並能將辨識結果重排為 EPUB。此处模拟低置信度段落，默认不显示标记。</p>
+            <p class="rd-para">Third paragraph in English: the quick brown fox jumps over the lazy dog.</p>
+            <div class="fig-ph">
+              <b>插图占位（阶段 3 前不渲染图片）</b>
+              <span>原页此处包含一张扫描图，位置由锚点保留</span>
+              <div><button id="figOriginal">查看原页</button></div>
+            </div>
+            <p class="rd-para">第三段包含较长句子，用于观察断行合并效果。扫描件的轻微倾斜、纸张泛黄和噪点，都会影响字符错误率，因此需要用真实样本统计 CER，而不是只看宣传指标。</p>
+            <p class="rd-para low">这一段用于展示「查看原页」的定位：从段落锚点跳回扫描页第 12 页，并在原页高亮对应区域。</p>
+            <div class="rd-note">⚠ 第 200–210 页未能可靠重排，内容未静默丢弃。<button id="uncoveredBtn">查看原页</button></div>
+          </div>
+        </div>
+
+        <div class="floating-toolbar">
+          <div class="tg">
+            <div class="seg">
+              <button id="reflowToOriginal">原版</button>
+              <button class="on" aria-pressed="true">重排</button>
+            </div>
+          </div>
+          <div class="tg"><button class="pt-text">目录</button></div>
+          <div class="tg">
+            <button class="pt-btn" title="减小字号">A−</button>
+            <button class="pt-btn" title="增大字号">A+</button>
+            <button class="pt-text">行距</button>
+          </div>
+          <div class="tg">
+            <button class="pt-text" id="viewOriginal">查看原页</button>
+            <button class="pt-text" id="lowToggle">低置信度 ☐</button>
+          </div>
+        </div>
+
+        <div class="back-bar" id="backBar">正在查看原页 · 第 12 页（高亮段落区域）<button id="backReflow">返回重排位置</button></div>
+      </div>
+    </section>
+
+    <!-- 4. 书籍管理 -->
+    <section class="screen" data-screen="manage">
+      <div class="scroller" style="background: var(--bg-inset)">
+        <div class="pdf-stage" style="padding-top: 40px">
+          <div style="max-width:720px;margin:0 auto;font-size:var(--text-xs);color:var(--text-tertiary)">
+            背景为原版阅读；下方为「设置 → 文档」中的书籍管理入口。
+          </div>
+        </div>
+      </div>
+      <div class="settings on" style="background: transparent; position: absolute; inset: 0; align-items: center">
+        <div class="set-card">
+          <div class="set-nav">
+            <div class="it">通用</div>
+            <div class="it">外观</div>
+            <div class="it">输出</div>
+            <div class="it on">文档</div>
+            <div class="it">快捷键</div>
+            <div class="it">关于</div>
+          </div>
+          <div class="set-body">
+            <h3>文档</h3>
+            <div style="font-size:var(--text-xs);color:var(--text-tertiary)">共 3 个文档 · 本地存储</div>
+            <div class="book-card">
+              <div class="book-head">
+                <div class="book-badge">PDF</div>
+                <div class="book-info">
+                  <div class="t">静鱼阅读器测试</div>
+                  <div class="m">320 页 · 12.4 MB · 2026-12-01 · 重排已生成（38 MB）</div>
+                </div>
+                <span class="spacer"></span>
+                <button class="pt-btn" title="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg></button>
+              </div>
+              <div class="book-body">
+                <div class="book-actions">
+                  <button class="btn sm">打开</button>
+                  <button class="btn sm">重新开始</button>
+                  <div class="menu-wrap">
+                    <button class="btn sm" id="manageMenuBtn">重排数据 ▾</button>
+                    <div class="menu" id="manageMenu">
+                      <button>重新识别（保留重排）</button>
+                      <button>重新生成重排</button>
+                      <button>导出 EPUB…</button>
+                      <div class="sep"></div>
+                      <button>清理 OCR 数据<span class="size">38 MB</span></button>
+                      <button class="danger">清理重排产物</button>
+                    </div>
+                  </div>
+                </div>
+                <div style="margin-top:12px;font-size:var(--text-2xs);color:var(--text-tertiary)">重排数据独立于原版 PDF；清理不会影响原书与阅读进度。</div>
+              </div>
+            </div>
+            <div class="book-card">
+              <div class="book-head">
+                <div class="book-badge">EPUB</div>
+                <div class="book-info"><div class="t">长夜将尽</div><div class="m">42 章 · 1.8 MB · 2026-11-20</div></div>
+                <span class="spacer"></span>
+                <button class="pt-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  const $ = (s, r = document) => r.querySelector(s)
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s))
+  const toastEl = $('#toast')
+  let toastTimer = 0
+  function toast(text) {
+    toastEl.textContent = text
+    toastEl.classList.add('on')
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => toastEl.classList.remove('on'), 2200)
+  }
+
+  // 原型界面切换
+  $$('.proto-nav button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      $$('.proto-nav button').forEach((b) => b.classList.toggle('on', b === btn))
+      $$('.screen').forEach((s) => s.classList.toggle('on', s.dataset.screen === btn.dataset.go))
+      if (btn.dataset.go === 'original') {
+        $('#firstRun').classList.remove('on')
+      }
+      if (btn.dataset.go === 'manage') toast('示例：设置 → 文档 → 书籍展开')
+    })
+  })
+
+  // 主题
+  $('#themeBtn').addEventListener('click', () => {
+    const root = document.documentElement
+    const dark = root.dataset.theme === 'dark'
+    root.dataset.theme = dark ? 'light' : 'dark'
+    $('#themeBtn').textContent = dark ? '切换暗色' : '切换亮色'
+  })
+
+  // 首次处理弹窗
+  $('#toReflowBtn').addEventListener('click', () => $('#firstRun').classList.add('on'))
+  $$('[data-close]').forEach((btn) => btn.addEventListener('click', () => $('#' + btn.dataset.close).classList.remove('on')))
+  $('#firstRun').addEventListener('click', (e) => { if (e.target.id === 'firstRun') e.currentTarget.classList.remove('on') })
+  $$('#scopeRow .radio').forEach((row) => {
+    row.addEventListener('click', () => {
+      $$('#scopeRow .radio').forEach((r) => r.classList.toggle('on', r === row))
+      $('#scopeRow').classList.toggle('range', row.dataset.scope === 'range')
+    })
+  })
+  $('#startJob').addEventListener('click', () => {
+    $('#firstRun').classList.remove('on')
+    $$('.proto-nav button').forEach((b) => b.classList.toggle('on', b.dataset.go === 'progress'))
+    $$('.screen').forEach((s) => s.classList.toggle('on', s.dataset.screen === 'progress'))
+    toast('已开始生成，可继续阅读原版')
+  })
+
+  // 进度面板
+  const panel = $('#jobPanel')
+  const capsule = $('#capsule')
+  $('#capOpen').addEventListener('click', () => {
+    panel.classList.add('on')
+    capsule.classList.add('hidden')
+  })
+  $('#jobClose').addEventListener('click', () => {
+    panel.classList.remove('on')
+    capsule.classList.remove('hidden')
+  })
+  $('#jobBg').addEventListener('click', () => {
+    panel.classList.remove('on')
+    capsule.classList.remove('hidden')
+    toast('任务转入后台，离开书籍也不会中断')
+  })
+  $('#capPause').addEventListener('click', function () {
+    $('#jobPause').click()
+  })
+  $('#jobPause').addEventListener('click', function () {
+    const paused = this.textContent === '继续'
+    this.textContent = paused ? '暂停' : '继续'
+    $('#capPause').textContent = paused ? '暂停' : '继续'
+    $('#capDone').textContent = paused ? '128' : '128'
+    toast(paused ? '已继续生成' : '将在当前页完成后暂停')
+  })
+  $('#jobCancel').addEventListener('click', () => {
+    toast('已完成的 118 页会保留，可稍后继续生成')
+    panel.classList.remove('on')
+    capsule.classList.add('hidden')
+  })
+  $('#retryPage').addEventListener('click', () => toast('已重试第 45 页'))
+
+  // 重排阅读
+  $('#viewOriginal').addEventListener('click', () => $('#backBar').classList.add('on'))
+  $('#figOriginal').addEventListener('click', () => $('#backBar').classList.add('on'))
+  $('#uncoveredBtn').addEventListener('click', () => $('#backBar').classList.add('on'))
+  $('#backReflow').addEventListener('click', () => $('#backBar').classList.remove('on'))
+  $('#lowToggle').addEventListener('click', function () {
+    const on = document.body.classList.toggle('show-low')
+    this.textContent = on ? '低置信度 ☑' : '低置信度 ☐'
+    toast(on ? '低置信度标记已开启' : '低置信度标记已关闭')
+  })
+  $('#reflowToOriginal').addEventListener('click', () => {
+    $$('.proto-nav button').forEach((b) => b.classList.toggle('on', b.dataset.go === 'original'))
+    $$('.screen').forEach((s) => s.classList.toggle('on', s.dataset.screen === 'original'))
+    toast('已切换到原版，并定位到对应页')
+  })
+  $('#progressReflow').addEventListener('click', () => toast('任务进行中，完成后可切换'))
+  $('#settingsBtn').addEventListener('click', () => {
+    $$('.proto-nav button').forEach((b) => b.classList.toggle('on', b.dataset.go === 'manage'))
+    $$('.screen').forEach((s) => s.classList.toggle('on', s.dataset.screen === 'manage'))
+  })
+
+  // 书籍管理菜单
+  const menu = $('#manageMenu')
+  $('#manageMenuBtn').addEventListener('click', (e) => { e.stopPropagation(); menu.classList.toggle('on') })
+  document.addEventListener('click', () => menu.classList.remove('on'))
+  $$('#manageMenu button').forEach((b) => b.addEventListener('click', (e) => {
+    e.stopPropagation()
+    menu.classList.remove('on')
+    toast('示例操作：' + b.textContent.replace(/\s+/g, ' ').trim())
+  }))
+</script>
+</body>
+</html>

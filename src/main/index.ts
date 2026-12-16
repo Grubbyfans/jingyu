@@ -3,7 +3,12 @@ import { join } from 'path'
 import { initDatabase, closeDatabase } from './database/db'
 import { readSettings } from './database/repo'
 import { registerIpc } from './ipc'
+import { ensureRenderScheme } from './reflow/regionRenderer'
+import { recoverJobs, shutdown as shutdownReflow } from './reflow/service'
 import { createMainWindow, applyThemeSource } from './window'
+
+// 自定义协议必须在 app ready 之前注册
+ensureRenderScheme()
 
 app.setName('JingYu')
 if (process.platform === 'win32') {
@@ -42,6 +47,7 @@ if (!gotLock) {
 
     registerIpc()
     createMainWindow()
+    void recoverJobs()
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createMainWindow()
@@ -53,6 +59,16 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
-app.on('before-quit', () => {
-  closeDatabase()
+let quitting = false
+
+app.on('before-quit', (event) => {
+  if (quitting) return
+  event.preventDefault()
+  quitting = true
+  void shutdownReflow()
+    .catch(() => undefined)
+    .finally(() => {
+      closeDatabase()
+      app.quit()
+    })
 })

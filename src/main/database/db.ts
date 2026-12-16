@@ -98,6 +98,88 @@ CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS pdf_text_pages (
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  page INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  text TEXT NOT NULL DEFAULT '',
+  lines TEXT NOT NULL DEFAULT '[]',
+  images TEXT NOT NULL DEFAULT '[]',
+  confidence REAL,
+  low_conf INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  engine TEXT NOT NULL,
+  processed_at INTEGER NOT NULL,
+  PRIMARY KEY (book_id, page)
+);
+
+CREATE TABLE IF NOT EXISTS reflow_page_plan (
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  page INTEGER NOT NULL,
+  needs_ocr INTEGER NOT NULL DEFAULT 0,
+  text_chars INTEGER NOT NULL DEFAULT 0,
+  has_images INTEGER NOT NULL DEFAULT 0,
+  detected_at INTEGER NOT NULL,
+  PRIMARY KEY (book_id, page)
+);
+
+CREATE TABLE IF NOT EXISTS reflow_jobs (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  status TEXT NOT NULL,
+  range_start INTEGER NOT NULL,
+  range_end INTEGER NOT NULL,
+  cursor INTEGER NOT NULL DEFAULT 0,
+  total INTEGER NOT NULL,
+  processed INTEGER NOT NULL DEFAULT 0,
+  ocr_pages INTEGER NOT NULL DEFAULT 0,
+  failed_pages INTEGER NOT NULL DEFAULT 0,
+  low_conf_pages INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  version TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reflow_artifacts (
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  version TEXT NOT NULL,
+  status TEXT NOT NULL,
+  dir TEXT NOT NULL,
+  pages INTEGER NOT NULL DEFAULT 0,
+  chapters INTEGER NOT NULL DEFAULT 0,
+  chars INTEGER NOT NULL DEFAULT 0,
+  bytes INTEGER NOT NULL DEFAULT 0,
+  ocr_pages INTEGER NOT NULL DEFAULT 0,
+  text_pages INTEGER NOT NULL DEFAULT 0,
+  failed_pages INTEGER NOT NULL DEFAULT 0,
+  low_conf_pages INTEGER NOT NULL DEFAULT 0,
+  range_start INTEGER NOT NULL DEFAULT 0,
+  range_end INTEGER NOT NULL DEFAULT 0,
+  source_size INTEGER NOT NULL DEFAULT 0,
+  source_mtime INTEGER NOT NULL DEFAULT 0,
+  manifest TEXT NOT NULL DEFAULT '{}',
+  active INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (book_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS reflow_chapters (
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  version TEXT NOT NULL,
+  idx INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  start_page INTEGER NOT NULL,
+  end_page INTEGER NOT NULL,
+  chars INTEGER NOT NULL,
+  content TEXT NOT NULL,
+  PRIMARY KEY (book_id, version, idx)
+);
+
+CREATE INDEX IF NOT EXISTS idx_reflow_jobs_book ON reflow_jobs(book_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_reflow_artifacts_book ON reflow_artifacts(book_id, active);
+CREATE INDEX IF NOT EXISTS idx_reflow_chapters_book ON reflow_chapters(book_id, version, idx);
 `
 
 interface ColumnInfo {
@@ -147,6 +229,25 @@ function migrate(instance: Database.Database): void {
   ensureColumn(instance, 'books', 'page_count', 'page_count INTEGER NOT NULL DEFAULT 0')
   ensureColumn(instance, 'books', 'encrypted', 'encrypted INTEGER NOT NULL DEFAULT 0')
   ensureColumn(instance, 'books', 'thumbnail_path', 'thumbnail_path TEXT')
+  ensureColumn(
+    instance,
+    'conversations',
+    'reading_mode',
+    "reading_mode TEXT NOT NULL DEFAULT 'original'"
+  )
+  ensureColumn(
+    instance,
+    'conversations',
+    'reflow_chapter',
+    'reflow_chapter INTEGER NOT NULL DEFAULT 0'
+  )
+  ensureColumn(instance, 'conversations', 'reflow_offset', 'reflow_offset REAL NOT NULL DEFAULT 0')
+  ensureColumn(
+    instance,
+    'conversations',
+    'reflow_low_conf',
+    'reflow_low_conf INTEGER NOT NULL DEFAULT 0'
+  )
   instance.exec('CREATE INDEX IF NOT EXISTS idx_conversations_project ON conversations(project_id)')
   instance.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
 

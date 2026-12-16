@@ -5,6 +5,9 @@ import type {
   PdfBookmark,
   PdfProgress,
   ReaderDirection,
+  ReflowProgress,
+  ReflowRange,
+  ReflowStartOptions,
   SettingsPatch
 } from '@shared/types'
 import { APP_VERSION, normalizeAppDisplayName } from '@shared/constants'
@@ -14,6 +17,7 @@ import * as repo from '../database/repo'
 import * as library from '../services/library'
 import * as pdf from '../services/pdf'
 import * as reader from '../services/reader'
+import * as reflow from '../reflow/service'
 import { applyThemeSource, getMainWindow } from '../window'
 
 function titleOrDefault(title: string | undefined): string {
@@ -60,7 +64,15 @@ export function registerIpc(): void {
   ipcMain.handle('library:reparseEncoding', (_e, bookId: string, encoding: string) =>
     library.reparseEncoding(bookId, encoding)
   )
-  ipcMain.handle('library:delete', (_e, bookId: string) => library.deleteBook(bookId))
+  ipcMain.handle('library:delete', async (_e, bookId: string) => {
+    const conversations = repo.listConversationsByBook(bookId)
+    if (conversations.length > 0) {
+      // 沿用现有会话保护规则：先由 library 抛出明确提示，且不清理任何衍生数据
+      return library.deleteBook(bookId)
+    }
+    await reflow.beforeDeleteBook(bookId)
+    return library.deleteBook(bookId)
+  })
 
   ipcMain.handle('pdf:info', (_e, bookId: string) => pdf.getPdfInfo(bookId))
   ipcMain.handle('pdf:syncMeta', (_e, bookId: string, pageCount: number, encrypted: boolean) =>
@@ -81,6 +93,50 @@ export function registerIpc(): void {
   ipcMain.handle('pdf:saveThumbnail', (_e, bookId: string, dataUrl: string) =>
     pdf.savePdfThumbnail(bookId, dataUrl)
   )
+
+  ipcMain.handle('reflow:status', (_e, bookId: string) => reflow.getStatus(bookId))
+  ipcMain.handle('reflow:info', (_e, bookId: string) => reflow.getStatus(bookId))
+  ipcMain.handle('reflow:detect', (_e, bookId: string, range: ReflowRange) =>
+    reflow.detect(bookId, range)
+  )
+  ipcMain.handle('reflow:estimate', (_e, bookId: string, range: ReflowRange) =>
+    reflow.estimate(bookId, range)
+  )
+  ipcMain.handle('reflow:start', (_e, bookId: string, options: ReflowStartOptions) =>
+    reflow.start(bookId, options)
+  )
+  ipcMain.handle('reflow:pause', (_e, bookId: string) => reflow.pause(bookId))
+  ipcMain.handle('reflow:resume', (_e, bookId: string) => reflow.resume(bookId))
+  ipcMain.handle('reflow:cancel', (_e, bookId: string) => reflow.cancel(bookId))
+  ipcMain.handle('reflow:retry', (_e, bookId: string) => reflow.retry(bookId))
+  ipcMain.handle('reflow:regenerate', (_e, bookId: string, options: ReflowStartOptions) =>
+    reflow.regenerate(bookId, options)
+  )
+  ipcMain.handle('reflow:job', (_e, bookId: string) => reflow.getJob(bookId))
+  ipcMain.handle('reflow:chapters', (_e, bookId: string) => reflow.chapters(bookId))
+  ipcMain.handle('reflow:chapter', (_e, bookId: string, index: number) =>
+    reflow.chapter(bookId, index)
+  )
+  ipcMain.handle('reflow:image', (_e, bookId: string, imageId: string) =>
+    reflow.image(bookId, imageId)
+  )
+  ipcMain.handle('reflow:locate', (_e, bookId: string, page: number, offset: number) =>
+    reflow.locate(bookId, page, offset)
+  )
+  ipcMain.handle(
+    'reflow:original',
+    (_e, bookId: string, chapterIndex: number, charOffset: number) =>
+      reflow.original(bookId, chapterIndex, charOffset)
+  )
+  ipcMain.handle(
+    'reflow:saveProgress',
+    (_e, conversationId: string, progress: ReflowProgress) =>
+      reflow.saveProgress(conversationId, progress)
+  )
+  ipcMain.handle('reflow:search', (_e, bookId: string, query: string) => reflow.search(bookId, query))
+  ipcMain.handle('reflow:exportEpub', (_e, bookId: string) => reflow.exportEpub(bookId))
+  ipcMain.handle('reflow:cleanupOcr', (_e, bookId: string) => reflow.cleanupOcr(bookId))
+  ipcMain.handle('reflow:cleanupArtifacts', (_e, bookId: string) => reflow.cleanupArtifacts(bookId))
 
   ipcMain.handle('projects:list', () => repo.listProjects())
   ipcMain.handle('projects:create', (_e, name: string) => repo.createProject(name ?? ''))

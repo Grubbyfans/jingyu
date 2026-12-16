@@ -28,7 +28,11 @@ export default defineConfig({
     },
     build: {
       rollupOptions: {
-        input: { index: resolve('src/main/index.ts') }
+        input: {
+          index: resolve('src/main/index.ts'),
+          reflowWorker: resolve('src/main/reflow/worker.ts'),
+          ocrWorker: resolve('src/main/reflow/ocrWorker.ts')
+        }
       }
     }
   },
@@ -41,7 +45,10 @@ export default defineConfig({
     },
     build: {
       rollupOptions: {
-        input: { index: resolve('src/preload/index.ts') }
+        input: {
+          index: resolve('src/preload/index.ts'),
+          render: resolve('src/preload/render.ts')
+        }
       }
     }
   },
@@ -56,7 +63,10 @@ export default defineConfig({
     plugins: [vue()],
     build: {
       rollupOptions: {
-        input: { index: resolve('src/renderer/index.html') }
+        input: {
+          index: resolve('src/renderer/index.html'),
+          render: resolve('src/renderer/render.html')
+        }
       }
     }
   }
