@@ -110,7 +110,7 @@ export const PDF_MAX_RANGE_BYTES = 32 * 1024 * 1024
 export const PDF_THUMBNAIL_WIDTH = 240
 
 /** 重排与 OCR 参数：默认 200 DPI、CPU 推理、单任务单页处理 */
-export const REFLOW_ALGORITHM_VERSION = 'reflow-2'
+export const REFLOW_ALGORITHM_VERSION = 'reflow-3'
 export const REFLOW_TEXT_ENGINE = 'pdfjs-text-v2'
 export const REFLOW_OCR_ENGINE = 'ppocr-v6-small'
 export const REFLOW_OCR_ENGINE_TAG = 'ppocr-v6-small@200dpi-v2'

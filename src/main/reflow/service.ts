@@ -682,6 +682,7 @@ function sourceStat(book: Book): { size: number; mtime: number } {
 function isStale(artifact: ReflowArtifact, book: Book): boolean {
   const stat = sourceStat(book)
   if (stat.size !== artifact.sourceSize || stat.mtime !== artifact.sourceMtime) return true
+  if (artifact.manifest.algorithm !== REFLOW_ALGORITHM_VERSION) return true
   return !existsSync(artifact.dir) || !existsSync(join(artifact.dir, 'book.epub'))
 }
 
@@ -1302,6 +1303,7 @@ async function rebuildArtifact(
   const artifactChapters: ArtifactChapter[] = chapters.map((chapter) => ({
     index: chapter.index,
     title: chapter.title,
+    level: chapter.level,
     startPage: chapter.startPage,
     endPage: chapter.endPage,
     chars: chapter.chars,

@@ -10,6 +10,7 @@ export interface OutlineAnchor {
 export interface RecoveredChapter {
   index: number
   title: string
+  level: number
   startPage: number
   endPage: number
   blocks: ReflowBlock[]
@@ -512,16 +513,20 @@ export function recoverChapters(
   })
   const outlineAnchors = outline
     .filter((anchor) => anchor.title?.trim() && Number.isFinite(anchor.page))
-    .map((anchor) => ({ ...anchor, title: anchor.title.trim().slice(0, 120), level: anchor.level ?? 0 }))
+    .map((anchor) => ({
+      ...anchor,
+      title: anchor.title.trim().slice(0, 120),
+      level: Math.min(6, Math.max(1, Math.floor(anchor.level ?? 0) + 1))
+    }))
     .filter((anchor) => !TOC_TITLE_RE.test(anchor.title) && !/^目录/.test(anchor.title))
-    .sort((a, b) => a.page - b.page || b.level - a.level)
+    .sort((a, b) => a.page - b.page || a.level - b.level)
   for (const anchor of outlineAnchors) {
     let index = blocks.findIndex((block) => block.page >= anchor.page)
     if (index < 0) continue
     const samePage = [...starts.keys()].find((key) => blocks[key].page === blocks[index].page)
     if (samePage != null) {
       const existing = starts.get(samePage)!
-      if (anchor.level >= existing.level) {
+      if (anchor.level <= existing.level) {
         starts.set(samePage, { title: anchor.title, level: anchor.level })
       }
       continue
@@ -530,7 +535,7 @@ export function recoverChapters(
   }
   const chapterStarts = [...starts.entries()]
     .sort((a, b) => a[0] - b[0])
-    .map(([index, info]) => ({ index, title: info.title }))
+    .map(([index, info]) => ({ index, title: info.title, level: info.level }))
 
   const chapters: RecoveredChapter[] = []
   if (chapterStarts.length > 0) {
@@ -541,7 +546,7 @@ export function recoverChapters(
       const start = chapterStarts[i].index
       const end = chapterStarts[i + 1]?.index ?? blocks.length
       const title = chapterStarts[i].title || `第 ${start + 1} 节`
-      chapters.push(makeChapter(blocks.slice(start, end), title))
+      chapters.push(makeChapter(blocks.slice(start, end), title, chapterStarts[i].level))
     }
   } else {
     const span = 12
@@ -565,7 +570,7 @@ export function recoverChapters(
   return { chapters: finalChapters, stats }
 }
 
-function makeChapter(blocks: ReflowBlock[], title: string): RecoveredChapter {
+function makeChapter(blocks: ReflowBlock[], title: string, level = 1): RecoveredChapter {
   let chars = 0
   let startPage = blocks[0]?.page ?? 0
   let endPage = blocks[0]?.page ?? 0
@@ -577,6 +582,7 @@ function makeChapter(blocks: ReflowBlock[], title: string): RecoveredChapter {
   return {
     index: 0,
     title: title.slice(0, 120),
+    level: Math.min(6, Math.max(1, level)),
     startPage,
     endPage,
     blocks,

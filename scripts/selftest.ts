@@ -10,6 +10,7 @@ import {
   recoverChapters
 } from '../src/main/reflow/structure'
 import { normalizeReflowText } from '../src/main/reflow/text'
+import { writeArtifact } from '../src/main/reflow/artifact'
 import type { ReflowBlock, ReflowPageRecord } from '../src/shared/types'
 
 const dir = '/tmp/jingyu-samples'
@@ -263,7 +264,7 @@ function testReflowStructure() {
   )
 }
 
-function testReflowLayoutFixes() {
+async function testReflowLayoutFixes() {
   console.log('REFLOW LAYOUT FIXES')
   check(
     'normalize spaced digits and CJK',
@@ -407,6 +408,86 @@ function testReflowLayoutFixes() {
       outlineResult.chapters[1].startPage === 2,
     outlineResult.chapters.map((chapter) => `${chapter.title}@${chapter.startPage}`).join(' | ')
   )
+  check(
+    'outline levels preserved',
+    outlineResult.chapters.map((chapter) => chapter.level).join(',') === '1,2',
+    outlineResult.chapters.map((chapter) => chapter.level).join(',')
+  )
+
+  const artifactDir = fs.mkdtempSync('/tmp/jingyu-artifact-')
+  try {
+    await writeArtifact({
+      bookId: 'selftest',
+      version: 'v1',
+      dir: artifactDir,
+      title: '层级测试',
+      author: null,
+      pages: [],
+      images: [],
+      rangeStart: 0,
+      rangeEnd: 2,
+      sourceSize: 1,
+      sourceMtime: 1,
+      stats: { pages: 3, chapters: 3, chars: 12, ocrPages: 0, textPages: 3, failedPages: 0, lowConfPages: 0 },
+      engine: 'selftest',
+      chapters: [
+        {
+          index: 0,
+          title: '第一卷 山',
+          level: 1,
+          startPage: 0,
+          endPage: 0,
+          chars: 4,
+          blocks: [
+            { type: 'heading', text: '第一卷 山', level: 1, page: 0 },
+            { type: 'heading', text: '第一章 入山', level: 2, page: 0 },
+            { type: 'heading', text: '第一节 清晨', level: 3, page: 0 },
+            { type: 'paragraph', text: '正文一。', page: 0 }
+          ]
+        },
+        {
+          index: 1,
+          title: '第二章 出山',
+          level: 2,
+          startPage: 1,
+          endPage: 1,
+          chars: 4,
+          blocks: [
+            { type: 'heading', text: '第二章 出山', level: 1, page: 1 },
+            { type: 'paragraph', text: '正文二。', page: 1 }
+          ]
+        },
+        {
+          index: 2,
+          title: '第二卷 海',
+          level: 1,
+          startPage: 2,
+          endPage: 2,
+          chars: 4,
+          blocks: [
+            { type: 'heading', text: '第二卷 海', level: 1, page: 2 },
+            { type: 'heading', text: '第一节 归海', level: 2, page: 2 },
+            { type: 'paragraph', text: '正文三。', page: 2 }
+          ]
+        }
+      ]
+    })
+    const artifactEpub = fs.readFileSync(`${artifactDir}/book.epub`)
+    const parsedArtifact = await parseEpub(artifactEpub, 'fallback')
+    check(
+      'epub nested toc titles',
+      parsedArtifact.toc.map((entry) => entry.title).join('|') ===
+        '第一卷 山|第一章 入山|第一节 清晨|第二章 出山|第二卷 海|第一节 归海',
+      parsedArtifact.toc.map((entry) => entry.title).join('|')
+    )
+    check(
+      'epub nested toc levels',
+      parsedArtifact.toc.map((entry) => entry.level).join(',') === '0,1,2,1,0,1',
+      parsedArtifact.toc.map((entry) => entry.level).join(',')
+    )
+  } finally {
+    fs.rmSync(artifactDir, { recursive: true, force: true })
+  }
 }
 
 async function main() {
@@ -564,7 +645,7 @@ async function main() {
 
   testMobiSamples()
   testReflowStructure()
-  testReflowLayoutFixes()
+  await testReflowLayoutFixes()
 
   console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`)
   process.exit(failures === 0 ? 0 : 1)
