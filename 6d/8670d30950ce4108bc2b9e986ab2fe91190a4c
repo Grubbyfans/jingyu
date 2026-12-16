@@ -1,0 +1,20 @@
+src/main/reflow/ocrWorker.ts
+  h_7f20b2a03eb3b6 1-114
+src/main/reflow/service.ts
+  h_7f20b2a03eb3b6 29,31,39,272-275,310-313,316-340,349,374,382-384,386,403,497-511,513,523-525,527-534,958-963,970-988,1056-1067,1071,1084-1094,1112,1127-1131,1160,1169-1173,1186,1188-1200,1203-1208
+src/main/reflow/worker.ts
+  h_7f20b2a03eb3b6 9-14,911
+src/shared/constants.ts
+  h_7f20b2a03eb3b6 111-132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6d8670d30950ce4108bc2b9e986ab2fe91190a4c",
+  "prompts": {},
+  "humans": {
+    "h_7f20b2a03eb3b6": {
+      "author": "周康 <1412873631@qq.com>"
+    }
+  }
+}
