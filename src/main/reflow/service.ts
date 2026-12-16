@@ -682,7 +682,6 @@ function sourceStat(book: Book): { size: number; mtime: number } {
 function isStale(artifact: ReflowArtifact, book: Book): boolean {
   const stat = sourceStat(book)
   if (stat.size !== artifact.sourceSize || stat.mtime !== artifact.sourceMtime) return true
-  if (artifact.manifest.algorithm !== REFLOW_ALGORITHM_VERSION) return true
   return !existsSync(artifact.dir) || !existsSync(join(artifact.dir, 'book.epub'))
 }
 
@@ -1439,21 +1438,13 @@ export function cancel(bookId: string): ReflowJob | null {
 export function retry(bookId: string): ReflowJob | null {
   const book = pdfBook(bookId)
   const last = reflowRepo.getLatestJob(bookId)
-  if (!last) throw new Error('没有可重试的任务')
-  const failed = reflowRepo
-    .listPages(bookId, last.rangeStart, last.rangeEnd)
-    .filter((page) => page.source === 'failed')
-  if (failed.length === 0) {
-    return start(bookId, {
-      range: { kind: 'range', startPage: last.rangeStart, endPage: last.rangeEnd }
-    })
-  }
+  const artifact = reflowRepo.getActiveArtifact(bookId)
+  if (!last && !artifact) throw new Error('没有可重试的任务')
+  // 重试必须覆盖完整产物区间：成功页会走缓存复用，失败页重新处理，避免残缺重建
+  const rangeStart = artifact ? artifact.rangeStart : last!.rangeStart
+  const rangeEnd = artifact ? artifact.rangeEnd : last!.rangeEnd
   return start(bookId, {
-    range: {
-      kind: 'range',
-      startPage: Math.min(...failed.map((page) => page.page)),
-      endPage: Math.max(...failed.map((page) => page.page))
-    }
+    range: { kind: 'range', startPage: rangeStart, endPage: rangeEnd }
   })
 }
 

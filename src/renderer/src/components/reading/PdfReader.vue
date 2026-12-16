@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppIcon from '../common/AppIcon.vue'
+import ReflowDialog from './ReflowDialog.vue'
+import ReflowJobPanel from './ReflowJobPanel.vue'
 import { useLibraryStore } from '../../stores/library'
 import { usePdfStore } from '../../stores/pdf'
+import { useReadingStore } from '../../stores/reading'
+import { useReflowStore } from '../../stores/reflow'
 import { useUiStore } from '../../stores/ui'
 import { COPY } from '@shared/copy'
 import { PDF_MAX_CANVAS_PIXELS, PDF_MAX_SCALE, PDF_MIN_SCALE } from '@shared/constants'
@@ -15,6 +19,8 @@ import {
 
 const library = useLibraryStore()
 const pdf = usePdfStore()
+const reading = useReadingStore()
+const reflow = useReflowStore()
 const ui = useUiStore()
 
 const scroller = ref<HTMLElement>()
@@ -23,6 +29,33 @@ const viewportHeight = ref(0)
 const pageInput = ref('1')
 const pageEditing = ref(false)
 const invertHinted = ref(false)
+const reflowDialog = ref<'first' | null>(null)
+const showJobPanel = ref(false)
+const originalHighlight = ref<{
+  page: number
+  rect: { x: number; y: number; width: number; height: number }
+} | null>(null)
+
+const reflowStatus = computed(() => reflow.status(pdf.bookId))
+const reflowJobActive = computed(() => {
+  const job = reflowStatus.value?.job
+  return !!job && (job.status === 'running' || job.status === 'queued' || job.status === 'paused')
+})
+const reflowPercent = computed(() => {
+  const job = reflowStatus.value?.job
+  if (!job || job.total <= 0) return 0
+  return Math.min(100, Math.round((job.processed / job.total) * 100))
+})
+const reflowButtonLabel = computed(() => {
+  const job = reflowStatus.value?.job
+  if (job && (job.status === 'running' || job.status === 'queued')) {
+    return COPY.reflow.modeReflowProgress(reflowPercent.value)
+  }
+  if (job && job.status === 'paused') {
+    return `${COPY.reflow.modeReflow} · ${COPY.reflow.jobPaused}`
+  }
+  return COPY.reflow.modeReflow
+})
 
 type PanelKind = 'outline' | 'search' | 'bookmarks' | null
 
@@ -836,6 +869,103 @@ async function jumpBookmark(page: number, offset: number): Promise<void> {
   await scrollToPage(page, offset)
 }
 
+function highlightRect(index: number): string | null {
+  const target = originalHighlight.value
+  if (!target || target.page !== index) return null
+  const rect = target.rect
+  return `left:${rect.x * 100}%;top:${rect.y * 100}%;width:${Math.max(rect.width, 0.01) * 100}%;height:${Math.max(rect.height, 0.01) * 100}%`
+}
+
+async function loadReflowStatus(): Promise<void> {
+  if (!pdf.bookId) return
+  try {
+    await reflow.refreshStatus(pdf.bookId)
+  } catch {
+    /* 重排状态不可用时仅保留原版阅读 */
+  }
+}
+
+async function onReflowClick(): Promise<void> {
+  const bookId = pdf.bookId
+  if (!bookId) return
+  try {
+    await pdf.flush()
+    let status = reflowStatus.value
+    if (!status) status = await reflow.refreshStatus(bookId)
+    if (reflowJobActive.value && !status?.hasArtifact) {
+      showJobPanel.value = true
+      return
+    }
+    if (reflowJobActive.value) {
+      showJobPanel.value = true
+      return
+    }
+    if (status?.hasArtifact) {
+      const anchor = await window.api.reflow.locate(bookId, pdf.page, pdf.offset)
+      const switched = await reading.switchMode('reflow', anchor)
+      if (!switched) ui.toast(COPY.reflow.modeSwitchFailed, 'error')
+      return
+    }
+    if (status?.stale) {
+      ui.toast(COPY.reflow.jobStale, 'error', 5000)
+    }
+    reflowDialog.value = 'first'
+  } catch (error) {
+    ui.toast((error as Error).message || COPY.reflow.modeSwitchFailed, 'error', 5200)
+  }
+}
+
+async function onOriginalClick(): Promise<void> {
+  if (reading.reflowReturn) {
+    const conversation = library.activeConversation
+    reading.endComparison({
+      chapterIndex: conversation?.reflowChapter ?? 0,
+      charOffset: conversation?.reflowOffset ?? 0,
+      page: pdf.page,
+      offset: pdf.offset
+    })
+    ui.toast(COPY.reflow.modeOriginal)
+  }
+}
+
+async function onReflowStarted(): Promise<void> {
+  reflowDialog.value = null
+  showJobPanel.value = true
+  await loadReflowStatus()
+}
+
+async function onJobOpenReading(): Promise<void> {
+  const bookId = pdf.bookId
+  if (!bookId) return
+  showJobPanel.value = false
+  if (reading.reflowReturn) {
+    reading.returnToReflow()
+    return
+  }
+  try {
+    await pdf.flush()
+    const status = await reflow.refreshStatus(bookId)
+    if (!status.hasArtifact) {
+      ui.toast(COPY.reflow.noArtifact, 'error')
+      return
+    }
+    const anchor = await window.api.reflow.locate(bookId, pdf.page, pdf.offset)
+    const switched = await reading.switchMode('reflow', anchor)
+    if (!switched) ui.toast(COPY.reflow.modeSwitchFailed, 'error')
+  } catch (error) {
+    ui.toast((error as Error).message || COPY.reflow.modeSwitchFailed, 'error', 5200)
+  }
+}
+
+async function applyOriginalTarget(): Promise<void> {
+  const target = reading.originalTarget
+  if (!target) return
+  originalHighlight.value = target.highlight ? { page: target.page, rect: target.highlight } : null
+  reading.clearOriginalTarget()
+  await nextTick()
+  await scrollToPage(target.page, target.offset)
+}
+
 function removeBookmark(id: string): void {
   pdf.removeBookmark(id)
   ui.toast(COPY.pdf.bookmarkRemoved)
@@ -903,6 +1033,8 @@ onMounted(async () => {
   await pdf.open(conversation)
   await nextTick()
   updateViewport()
+  void loadReflowStatus()
+  await applyOriginalTarget()
   if (scroller.value) {
     resizeObserver = new ResizeObserver(() => onResize())
     resizeObserver.observe(scroller.value)
@@ -934,6 +1066,29 @@ onBeforeUnmount(() => {
     data-pdf-reader
   >
     <div v-if="pdf.ready" class="pdf-toolbar no-drag">
+      <div class="pt-group pt-modes">
+        <div class="pt-seg">
+          <button class="pt-seg-btn on" data-reflow-mode="original" @click="onOriginalClick">
+            {{ COPY.reflow.modeOriginal }}
+          </button>
+          <button
+            class="pt-seg-btn"
+            :class="{ live: reflowJobActive }"
+            data-reflow-mode="reflow"
+            @click="onReflowClick"
+          >
+            <span v-if="reflowStatus?.stale" class="pt-stale-dot" />
+            {{ reflowButtonLabel }}
+          </button>
+        </div>
+      </div>
+
+      <div v-if="reading.reflowReturn" class="pt-group">
+        <button class="pt-text on" data-reflow-return @click="reading.returnToReflow()">
+          {{ COPY.reflow.backToReflow }}
+        </button>
+      </div>
+
       <div class="pt-group">
         <button
           class="pt-btn"
@@ -1227,7 +1382,13 @@ onBeforeUnmount(() => {
           class="pdf-page-shell"
           :data-page="index"
           :style="pageStyle(index)"
-        />
+        >
+          <div
+            v-if="highlightRect(index)"
+            class="pdf-region-highlight"
+            :style="highlightRect(index) ?? undefined"
+          />
+        </div>
       </div>
       <div v-else class="pdf-single">
         <div
@@ -1235,9 +1396,31 @@ onBeforeUnmount(() => {
           class="pdf-page-shell"
           :data-page="currentPage"
           :style="pageStyle(currentPage)"
-        />
+        >
+          <div
+            v-if="highlightRect(currentPage)"
+            class="pdf-region-highlight"
+            :style="highlightRect(currentPage) ?? undefined"
+          />
+        </div>
       </div>
     </div>
+
+    <ReflowDialog
+      v-if="reflowDialog === 'first' && pdf.bookId"
+      :book-id="pdf.bookId"
+      :page-count="pdf.pageCount"
+      :current-page="pdf.page"
+      mode="first"
+      @close="reflowDialog = null"
+      @started="onReflowStarted"
+    />
+    <ReflowJobPanel
+      v-if="showJobPanel && reflowStatus"
+      :status="reflowStatus"
+      @close="showJobPanel = false"
+      @open-reading="onJobOpenReading"
+    />
 
     <div v-if="pdf.loading" class="pdf-gate">
       <span class="pdf-spinner" />
@@ -1287,6 +1470,54 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 2px;
   padding: 0 4px;
+}
+.pt-modes {
+  padding-left: 2px;
+}
+.pt-seg {
+  display: flex;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+}
+.pt-seg-btn {
+  position: relative;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.pt-seg-btn:hover {
+  color: var(--text-primary);
+}
+.pt-seg-btn.on {
+  background: var(--bg-elevated);
+  color: var(--accent-text);
+  box-shadow: var(--shadow-sm);
+}
+.pt-seg-btn.live {
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+}
+.pt-stale-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #d9a441;
+  margin-right: 4px;
+  vertical-align: 1px;
+}
+.pdf-region-highlight {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 80%, #ffffff);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-radius: 3px;
 }
 .pt-group + .pt-group {
   border-left: 1px solid var(--border-subtle);
