@@ -1,0 +1,19 @@
+src/shared/copy.ts
+  s_969d46d6a024a2::t_8fab374f643deb 238-239,293-302
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0ac94c6a9f0ac7c54540573936fad63dd2c1813d",
+  "prompts": {},
+  "sessions": {
+    "s_969d46d6a024a2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27cb9-647c-7c22-8e70-f794f066d529",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "周康 <1412873631@qq.com>"
+    }
+  }
+}
