@@ -1,0 +1,36 @@
+README.md
+  h_7f20b2a03eb3b6 203,205-207,209-211,214-222
+package.json
+  h_7f20b2a03eb3b6 27-28
+scripts/e2e-mobi.cjs
+  h_7f20b2a03eb3b6 14-26,33-41,150-153,159
+scripts/e2e-pdf.cjs
+  h_7f20b2a03eb3b6 16-22,28-36,513-516,522
+scripts/e2e-reflow-crash.cjs
+  h_7f20b2a03eb3b6 9,12-14,17,20-34,39-48,125-135,141
+scripts/e2e-reflow.cjs
+  h_7f20b2a03eb3b6 10,15,18-37,44-53,235,409,437-440,446
+scripts/e2e-render.cjs
+  h_7f20b2a03eb3b6 22-30,457-460,466
+scripts/e2e.cjs
+  h_7f20b2a03eb3b6 9,14-25,32-40,46-49,115-120,124,132,134-146,148-149,153,166-177,179-187,203,205,243,268,331,526,549,635,735,737,759,767
+scripts/make-samples.cjs
+  h_7f20b2a03eb3b6 6,214-290,293
+scripts/make-vector-pdf.cjs
+  h_7f20b2a03eb3b6 294-337
+scripts/run-e2e-reflow-crash.cjs
+  h_7f20b2a03eb3b6 1-57
+src/main/reflow/service.ts
+  h_7f20b2a03eb3b6 1144-1145,1149,1183-1184,1187,1197,1214-1215
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f009201b2338662dde7a4beeec0e9dcd8f686c9e",
+  "prompts": {},
+  "humans": {
+    "h_7f20b2a03eb3b6": {
+      "author": "周康 <1412873631@qq.com>"
+    }
+  }
+}
