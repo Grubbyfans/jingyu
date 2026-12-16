@@ -1,0 +1,23 @@
+README.md
+  s_969d46d6a024a2::t_23611b376b5d10 204-205,213,225,254-258,321
+src/main/database/db.ts
+  s_969d46d6a024a2::t_323a465d14e7a5 1-12,15-23,207-212,259-277,279-281,286-291,294,304-371,375-408,411-481,493-496,513-588,591-1050,1062
+src/main/window/index.ts
+  s_969d46d6a024a2::t_0ae3fcff9b84ef 84-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "68534f64678800a72ce9ccafc0371a1174a54699",
+  "prompts": {},
+  "sessions": {
+    "s_969d46d6a024a2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27cb9-647c-7c22-8e70-f794f066d529",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "周康 <1412873631@qq.com>"
+    }
+  }
+}
