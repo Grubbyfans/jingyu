@@ -232,51 +232,62 @@ function textLinesFromContent(content: any, viewport: any): RawLine[] {
   const lines: RawLine[] = []
   for (const row of rows) {
     row.items.sort((a, b) => a.tx[4] - b.tx[4])
-    let text = ''
-    let minX = Infinity
-    let maxX = -Infinity
-    let prevRight = -Infinity
+    const splitGap = Math.max(row.size * 2.4, viewport.width * 0.032)
+    const segments: {
+      text: string
+      minX: number
+      maxX: number
+      prevRight: number
+    }[] = []
     for (const { item, size, tx } of row.items) {
       const width = Math.max(0, Number(item.width) || 0)
       const x = tx[4]
       const str = String(item.str ?? '')
-      const gap = x - prevRight
+      if (!str) continue
+      const right = x + width
+      let current = segments[segments.length - 1]
+      if (!current || x - current.prevRight > splitGap) {
+        current = { text: '', minX: x, maxX: right, prevRight: -Infinity }
+        segments.push(current)
+      }
+      const gap = x - current.prevRight
       // 只在确有水平间隙且两侧均为西文字符时补空格；
       // 相邻片段不应无条件插空格，否则会把 1948 拆成 194 8。
       if (
-        text &&
-        str &&
+        current.text &&
         gap > Math.max(size * 0.22, 1) &&
-        /[A-Za-z0-9]$/.test(text.trimEnd()) &&
+        /[A-Za-z0-9]$/.test(current.text.trimEnd()) &&
         /^[A-Za-z0-9]/.test(str)
       ) {
-        text += ' '
+        current.text += ' '
       }
-      text += str
-      minX = Math.min(minX, x)
-      maxX = Math.max(maxX, x + width)
-      prevRight = x + width
+      current.text += str
+      current.minX = Math.min(current.minX, x)
+      current.maxX = Math.max(current.maxX, right)
+      current.prevRight = Math.max(current.prevRight, right)
     }
-    const clean = normalizeReflowText(text)
-    if (!clean) continue
-    const height = row.size
-    const top = row.baseline - height * 0.82
-    const [x, y, width, boxHeight] = normalizeRect(
-      minX,
-      top,
-      Math.max(maxX - minX, 1),
-      height * 1.22,
-      viewport.width,
-      viewport.height
-    )
-    lines.push({
-      text: clean,
-      x,
-      y,
-      width,
-      height: boxHeight,
-      size: Math.min(Math.max(height / viewport.height, 0.002), 0.2)
-    })
+    for (const segment of segments) {
+      const clean = normalizeReflowText(segment.text)
+      if (!clean) continue
+      const height = row.size
+      const top = row.baseline - height * 0.82
+      const [x, y, width, boxHeight] = normalizeRect(
+        segment.minX,
+        top,
+        Math.max(segment.maxX - segment.minX, 1),
+        height * 1.22,
+        viewport.width,
+        viewport.height
+      )
+      lines.push({
+        text: clean,
+        x,
+        y,
+        width,
+        height: boxHeight,
+        size: Math.min(Math.max(height / viewport.height, 0.002), 0.2)
+      })
+    }
   }
   return lines
 }

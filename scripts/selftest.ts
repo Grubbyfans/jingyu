@@ -379,6 +379,26 @@ function testReflowLayoutFixes() {
     { title: '前言', page: 0, level: 0 },
     { title: '第二章 远行', page: 2, level: 1 }
   ])
+  const columnPages = [
+    pageOf(0, [
+      line('第一章 两栏', 0.35, 0.08, 0.3, 18),
+      line('右栏第一行，内容三。', 0.55, 0.2, 0.35),
+      line('左栏第一行，内容一。', 0.08, 0.2, 0.35),
+      line('左栏第二行，内容二。', 0.08, 0.24, 0.35),
+      line('右栏第二行，内容四。', 0.55, 0.24, 0.35)
+    ])
+  ]
+  const columnResult = recoverChapters(columnPages)
+  const columnBlocks = columnResult.chapters.flatMap((chapter) => chapter.blocks)
+  const columnText = columnBlocks.map((block) => block.text ?? '').join('|')
+  check(
+    'two column reading order',
+    columnText.indexOf('左栏第一行') < columnText.indexOf('右栏第一行') &&
+      columnText.indexOf('左栏第二行') < columnText.indexOf('右栏第一行') &&
+      columnBlocks.filter((block) => block.type === 'paragraph').length === 2,
+    columnText
+  )
+
   check(
     'outline anchors split chapters',
     outlineResult.chapters.length === 2 &&

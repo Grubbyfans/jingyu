@@ -24,6 +24,7 @@ interface Line {
   height: number
   size: number
   confidence?: number | null
+  column?: number
 }
 
 const CHAPTER_RE = /^第[0-9０-９一二三四五六七八九十百千零〇两]+[章回篇卷部集]/
@@ -184,6 +185,68 @@ function needsSpace(prev: string, next: string): boolean {
   return /[A-Za-z0-9,.;:!?)]$/.test(prev) && /^[A-Za-z0-9([]/.test(next)
 }
 
+function detectColumnSplit(lines: Line[]): number | null {
+  if (lines.length < 4) return null
+  let best: { split: number; score: number } | null = null
+  for (let split = 0.3; split <= 0.7; split += 0.01) {
+    let left = 0
+    let right = 0
+    let cross = 0
+    for (const line of lines) {
+      if (line.x + line.width <= split + 0.005) left++
+      else if (line.x >= split - 0.005) right++
+      else cross++
+    }
+    if (left < 2 || right < 2) continue
+    if (Math.min(left, right) / Math.max(left, right) < 0.25) continue
+    if (cross > Math.max(1, Math.floor((left + right) * 0.18))) continue
+    const score = Math.min(left, right) - cross * 1.5
+    if (!best || score > best.score) best = { split, score }
+  }
+  return best?.split ?? null
+}
+
+/** 双栏页面按栏重排：跨栏行作为分段边界，栏内自上而下阅读。 */
+function orderLines(lines: Line[]): Line[] {
+  const split = detectColumnSplit(lines)
+  const byY = (a: Line, b: Line): number => a.y - b.y || a.x - b.x
+  if (split == null) return [...lines].sort(byY)
+  const spanning = lines
+    .filter((line) => line.x < split && line.x + line.width > split)
+    .sort(byY)
+  const regular = lines.filter((line) => !(line.x < split && line.x + line.width > split))
+  const bands: Line[][] = Array.from({ length: spanning.length + 1 }, () => [])
+  for (const line of regular) {
+    let band = 0
+    for (const boundary of spanning) {
+      if (boundary.y + boundary.height / 2 <= line.y + line.height / 2) band++
+      else break
+    }
+    bands[band].push(line)
+  }
+  const result: Line[] = []
+  for (let i = 0; i < bands.length; i++) {
+    const left: Line[] = []
+    const right: Line[] = []
+    const other: Line[] = []
+    for (const line of bands[i]) {
+      if (line.x + line.width <= split + 0.005) left.push(line)
+      else if (line.x >= split - 0.005) right.push(line)
+      else other.push(line)
+    }
+    left.sort(byY)
+    right.sort(byY)
+    other.sort(byY)
+    result.push(
+      ...left.map((line) => ({ ...line, column: 0 })),
+      ...right.map((line) => ({ ...line, column: 1 })),
+      ...other.map((line) => ({ ...line, column: 2 }))
+    )
+    if (spanning[i]) result.push({ ...spanning[i], column: -1 })
+  }
+  return result
+}
+
 function headingLevel(line: Line, medianSize: number, pageMedianX: number): number | null {
   const text = line.text.trim()
   if (!text || text.length > 40) return null
@@ -219,13 +282,17 @@ interface ParagraphGroup {
   heading: boolean
 }
 
-function groupParagraphs(lines: Line[], medianSize: number, pageMedianX: number): ParagraphGroup[] {
+function groupParagraphs(
+  lines: Line[],
+  medianSize: number,
+  pageMedianXFor: (line: Line) => number
+): ParagraphGroup[] {
   const groups: ParagraphGroup[] = []
   let current: ParagraphGroup | null = null
   for (const line of lines) {
     const text = line.text.trim()
     if (!text) continue
-    const heading = headingLevel(line, medianSize, pageMedianX) !== null
+    const heading = headingLevel(line, medianSize, pageMedianXFor(line)) !== null
     if (!current) {
       current = { y: line.y, lines: [line], heading }
       continue
@@ -239,9 +306,11 @@ function groupParagraphs(lines: Line[], medianSize: number, pageMedianX: number)
     const prev = current.lines[current.lines.length - 1]
     const gap = line.y - (prev.y + prev.height)
     const prevTerminal = TERMINAL_RE.test(prev.text.trim())
-    const indented = line.x - pageMedianX > 0.022
+    const indented = line.x - pageMedianXFor(line) > 0.022
     const shortPrev = prev.width < 0.62
-    const breakByGap = gap > Math.max(prev.height * 1.15, 0.014)
+    const breakByGap =
+      gap > Math.max(prev.height * 1.15, 0.014) ||
+      gap < -Math.min(prev.height, line.height) * 0.5
     const breakByIndent = indented && (prevTerminal || shortPrev)
     if (heading || breakByGap || breakByIndent || BULLET_RE.test(text)) {
       groups.push(current)
@@ -338,8 +407,9 @@ export function recoverChapters(
   for (const page of ordered) {
     if (tocPages.has(page.page)) continue
     const dropped = marginDrops.get(page.page)
-    const lines = page.lines.filter((_, index) => !dropped?.has(index))
-    stats.filteredMargins += page.lines.length - lines.length
+    const filteredLines = page.lines.filter((_, index) => !dropped?.has(index))
+    const lines = orderLines(filteredLines)
+    stats.filteredMargins += page.lines.length - filteredLines.length
     const imageUnits = (images.get(page.page) ?? []).map((image) => ({
       page: page.page,
       y: image.y,
@@ -364,11 +434,20 @@ export function recoverChapters(
     }
     const sizes = lines.map((line) => line.size).filter((size) => size > 0)
     const medianSize = median(sizes)
-    const pageMedianX = median(lines.map((line) => line.x))
-    const groups = groupParagraphs(lines, medianSize, pageMedianX)
+    const columnMedians = new Map<number, number>()
+    for (const column of [0, 1]) {
+      const xs = lines.filter((line) => line.column === column).map((line) => line.x)
+      if (xs.length > 0) columnMedians.set(column, median(xs))
+    }
+    const fallbackMedianX = median(lines.map((line) => line.x))
+    const medianXFor = (line: Line): number =>
+      line.column != null && columnMedians.has(line.column)
+        ? columnMedians.get(line.column)!
+        : fallbackMedianX
+    const groups = groupParagraphs(lines, medianSize, medianXFor)
     for (const group of groups) {
       const first = group.lines[0]
-      const level = headingLevel(first, medianSize, pageMedianX)
+      const level = headingLevel(first, medianSize, medianXFor(first))
       const block = buildTextUnit(group, level)
       block.page = page.page
       if (level !== null) stats.headings++

@@ -365,43 +365,60 @@ function buildOcrLines(
   const lines: ReflowPageRecord['lines'] = []
   for (const group of groups) {
     group.items.sort((a, b) => a.box.x - b.box.x)
-    let text = ''
-    let minX = Infinity
-    let maxX = -Infinity
-    let minY = Infinity
-    let maxY = -Infinity
-    let confidenceSum = 0
-    let confidenceWeight = 0
+    const splitGap = Math.max(group.height * 1.3, width * 0.03)
+    const segments: typeof group.items[] = []
+    let segment: typeof group.items = []
+    let prevRight = -Infinity
     for (const item of group.items) {
-      if (text && /[A-Za-z0-9]$/.test(text) && /^[A-Za-z0-9]/.test(item.text)) text += ' '
-      text += item.text
-      minX = Math.min(minX, item.box.x)
-      maxX = Math.max(maxX, item.box.x + item.box.width)
-      minY = Math.min(minY, item.box.y)
-      maxY = Math.max(maxY, item.box.y + item.box.height)
-      const weight = Math.max(1, item.text.replace(/\s+/g, '').length)
-      confidenceSum += item.confidence * weight
-      confidenceWeight += weight
+      const right = item.box.x + item.box.width
+      if (segment.length > 0 && item.box.x - prevRight > splitGap) {
+        segments.push(segment)
+        segment = []
+        prevRight = -Infinity
+      }
+      segment.push(item)
+      prevRight = Math.max(prevRight, right)
     }
-    const clean = normalizeReflowText(text)
-    if (!clean || ocrNoise(clean)) continue
-    const [x, y, lineWidth, lineHeight] = normalizeOcrRect(
-      minX,
-      minY,
-      Math.max(maxX - minX, 1),
-      Math.max(maxY - minY, 1),
-      width,
-      height
-    )
-    lines.push({
-      text: clean,
-      x,
-      y,
-      width: lineWidth,
-      height: lineHeight,
-      size: Math.min(Math.max((maxY - minY) / height, 0.002), 0.2),
-      confidence: confidenceWeight > 0 ? confidenceSum / confidenceWeight : 0
-    })
+    if (segment.length > 0) segments.push(segment)
+    for (const part of segments) {
+      let text = ''
+      let minX = Infinity
+      let maxX = -Infinity
+      let minY = Infinity
+      let maxY = -Infinity
+      let confidenceSum = 0
+      let confidenceWeight = 0
+      for (const item of part) {
+        if (text && /[A-Za-z0-9]$/.test(text) && /^[A-Za-z0-9]/.test(item.text)) text += ' '
+        text += item.text
+        minX = Math.min(minX, item.box.x)
+        maxX = Math.max(maxX, item.box.x + item.box.width)
+        minY = Math.min(minY, item.box.y)
+        maxY = Math.max(maxY, item.box.y + item.box.height)
+        const weight = Math.max(1, item.text.replace(/\s+/g, '').length)
+        confidenceSum += item.confidence * weight
+        confidenceWeight += weight
+      }
+      const clean = normalizeReflowText(text)
+      if (!clean || ocrNoise(clean)) continue
+      const [x, y, lineWidth, lineHeight] = normalizeOcrRect(
+        minX,
+        minY,
+        Math.max(maxX - minX, 1),
+        Math.max(maxY - minY, 1),
+        width,
+        height
+      )
+      lines.push({
+        text: clean,
+        x,
+        y,
+        width: lineWidth,
+        height: lineHeight,
+        size: Math.min(Math.max((maxY - minY) / height, 0.002), 0.2),
+        confidence: confidenceWeight > 0 ? confidenceSum / confidenceWeight : 0
+      })
+    }
   }
   return lines
 }
