@@ -652,19 +652,26 @@ async function cleanupArtifacts(): Promise<void> {
   const anchor = currentAnchor()
   try {
     await window.api.reflow.cleanupArtifacts(current.bookId)
-    await reflow.refreshStatus(current.bookId)
     reflow.invalidate(current.bookId)
+    await reflow.refreshStatus(current.bookId)
+    try {
+      await library.refreshConversations()
+    } catch {
+      /* 列表刷新失败不阻断返回原版 */
+    }
     ui.toast(COPY.reflow.cleanupArtifactsDone, 'success')
     const conv = conversation.value
-    if (anchor) await reading.switchMode('original', anchor)
-    else if (conv) {
-      await reading.switchMode('original', {
-        chapterIndex: conv.reflowChapter,
-        charOffset: conv.reflowOffset,
-        page: conv.pdfPage,
-        offset: conv.pdfOffset
-      })
-    }
+    const switched = anchor
+      ? await reading.switchMode('original', anchor)
+      : conv
+        ? await reading.switchMode('original', {
+            chapterIndex: conv.reflowChapter,
+            charOffset: conv.reflowOffset,
+            page: conv.pdfPage,
+            offset: conv.pdfOffset
+          })
+        : false
+    if (!switched) await reading.leave()
   } catch (err) {
     ui.toast((err as Error).message, 'error', 5200)
   }

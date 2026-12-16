@@ -309,7 +309,7 @@ export const COPY = {
     cleanupArtifactsMessage: (size: string) =>
       `将删除本书已生成的重排版本（约 ${size}），OCR 数据与原始 PDF 会保留。阅读位置会尽量映射回原版。确定继续？`,
     cleanupDone: '重排数据已清理',
-    cleanupArtifactsDone: '重排产物已清理，阅读位置已映射回原版',
+    cleanupArtifactsDone: '重排产物已清理，阅读位置已映射回原版，原始 PDF 仍可阅读',
     dataTitle: '重排数据',
     dataStatus: '状态',
     dataCoverage: '覆盖页数',

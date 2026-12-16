@@ -28,6 +28,7 @@ export function useConversationActions() {
     const conversation = await window.api.conversations.get(id)
     if (token !== switchToken) return
     attachToken++
+    library.applyConversation(conversation)
     library.setActive(id)
     library.setContextProject(conversation.projectId)
     await chat.load(conversation)

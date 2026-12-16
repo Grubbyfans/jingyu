@@ -5,8 +5,12 @@ import BrandMark from '../common/BrandMark.vue'
 import { useSettingsStore } from '../../stores/settings'
 import { useLibraryStore } from '../../stores/library'
 import { useChatStore } from '../../stores/chat'
+import { useReflowStore } from '../../stores/reflow'
+import { useReadingStore } from '../../stores/reading'
 import { useUiStore } from '../../stores/ui'
 import { useConversationActions } from '../../composables/useConversationActions'
+import ReflowDialog from '../reading/ReflowDialog.vue'
+import ReflowJobPanel from '../reading/ReflowJobPanel.vue'
 import { COPY } from '@shared/copy'
 import {
   APP_NAME,
@@ -24,16 +28,29 @@ import type {
   BookDetail,
   ContentWidth,
   Conversation,
+  ReflowStatus,
   SettingsTab,
   ThemeMode
 } from '@shared/types'
 import type { MenuItem } from '../../stores/ui'
+import { formatBytes } from '../../utils/format'
 
 const settings = useSettingsStore()
 const library = useLibraryStore()
 const chat = useChatStore()
+const reflow = useReflowStore()
+const reading = useReadingStore()
 const ui = useUiStore()
 const actions = useConversationActions()
+
+const reflowStatuses = reactive<Record<string, ReflowStatus>>({})
+const reflowDialog = ref<{
+  bookId: string
+  pageCount: number
+  currentPage: number
+  mode: 'first' | 'regenerate' | 'reocr'
+} | null>(null)
+const reflowPanelBook = ref<string | null>(null)
 
 const tabs: { key: SettingsTab; label: string; icon: string }[] = [
   { key: 'general', label: COPY.settings.tabs.general, icon: 'sliders' },
@@ -368,12 +385,218 @@ async function toggleExpand(bookId: string): Promise<void> {
   }
   expanded.value = [...expanded.value, bookId]
   await ensureDetail(bookId)
+  const book = library.books.find((item) => item.id === bookId)
+  if (book?.format === 'pdf') {
+    try {
+      await refreshReflow(bookId)
+    } catch {
+      /* 状态读取失败不阻断书籍管理 */
+    }
+  }
 }
 
 function toggleChapters(bookId: string): void {
   chaptersOpen.value = chaptersOpen.value.includes(bookId)
     ? chaptersOpen.value.filter((id) => id !== bookId)
     : [...chaptersOpen.value, bookId]
+}
+
+async function refreshReflow(bookId: string): Promise<ReflowStatus> {
+  const status = await reflow.refreshStatus(bookId)
+  reflowStatuses[bookId] = status
+  return status
+}
+
+function reflowHint(status: ReflowStatus): string {
+  if (status.job && (status.job.status === 'running' || status.job.status === 'queued')) {
+    const percent = status.job.total > 0 ? Math.round((status.job.processed / status.job.total) * 100) : 0
+    return `${percent}%`
+  }
+  if (status.hasArtifact) {
+    return `${status.pages} ${COPY.reflow.dataPages} · ${formatBytes(status.bytes + status.ocrBytes)}`
+  }
+  if (status.stale) return COPY.reflow.statusStale
+  return COPY.reflow.noArtifact
+}
+
+function reflowStatusText(bookId: string): string {
+  const status = reflowStatuses[bookId]
+  if (!status) return COPY.reflow.pendingDetect
+  if (status.job && (status.job.status === 'running' || status.job.status === 'queued')) {
+    const percent = status.job.total > 0 ? Math.round((status.job.processed / status.job.total) * 100) : 0
+    return `${COPY.reflow.jobRunning} ${percent}%`
+  }
+  if (status.stale) return COPY.reflow.statusStale
+  if (status.hasArtifact) {
+    return `${COPY.reflow.statusReady} · ${status.pages} ${COPY.reflow.dataPages} · ${formatBytes(status.bytes)}`
+  }
+  if (status.hasOcrData) return `${COPY.reflow.dataOcrSize} ${formatBytes(status.ocrBytes)}`
+  return COPY.reflow.noArtifact
+}
+
+function openReflowDialog(bookId: string, mode: 'first' | 'regenerate' | 'reocr'): void {
+  const book = library.books.find((item) => item.id === bookId)
+  if (!book) return
+  const conversation = targetConversation(bookId)
+  reflowDialog.value = {
+    bookId,
+    pageCount: book.pageCount,
+    currentPage: conversation?.pdfPage ?? 0,
+    mode
+  }
+}
+
+async function openReflowMenu(event: MouseEvent, bookId: string): Promise<void> {
+  const anchor = event.currentTarget as HTMLElement | null
+  const rect = anchor?.getBoundingClientRect()
+  let status: ReflowStatus
+  try {
+    status = await refreshReflow(bookId)
+  } catch (error) {
+    ui.toast((error as Error).message, 'error')
+    return
+  }
+  const active = !!status.job && (status.job.status === 'running' || status.job.status === 'queued')
+  const items: MenuItem[] = [
+    { section: COPY.reflow.dataTitle },
+    {
+      label: COPY.reflow.moreGenerate,
+      icon: 'layers',
+      disabled: status.hasArtifact || active,
+      hint: reflowHint(status),
+      action: () => openReflowDialog(bookId, 'first')
+    },
+    {
+      label: COPY.reflow.jobDetail,
+      icon: 'clock',
+      disabled: !status.job,
+      hint: status.job ? COPY.reflow.jobProgress(status.job.processed, status.job.total) : '',
+      action: () => {
+        reflowPanelBook.value = bookId
+      }
+    },
+    {
+      label: COPY.reflow.moreOcr,
+      icon: 'refresh',
+      disabled: active,
+      action: () => openReflowDialog(bookId, 'reocr')
+    },
+    {
+      label: COPY.reflow.moreRegenerate,
+      icon: 'rotate',
+      disabled: active || (!status.hasArtifact && !status.hasOcrData),
+      action: () => openReflowDialog(bookId, 'regenerate')
+    },
+    { divider: true },
+    {
+      label: COPY.reflow.moreExport,
+      icon: 'download',
+      disabled: !status.hasArtifact,
+      action: () => void exportReflowEpub(bookId)
+    },
+    {
+      label: COPY.reflow.moreCleanOcr,
+      icon: 'trash',
+      disabled: !status.hasOcrData || active,
+      hint: formatBytes(status.ocrBytes),
+      action: () => void cleanupReflowOcr(bookId)
+    },
+    {
+      label: COPY.reflow.moreCleanArtifacts,
+      icon: 'trash',
+      danger: true,
+      disabled: !status.hasArtifact || active,
+      hint: formatBytes(status.bytes),
+      action: () => void cleanupReflowArtifacts(bookId)
+    }
+  ]
+  if (rect) ui.openMenu(rect.left, rect.bottom + 4, items)
+  else ui.openMenu(16, 120, items)
+}
+
+async function exportReflowEpub(bookId: string): Promise<void> {
+  const status = reflowStatuses[bookId] ?? (await refreshReflow(bookId))
+  const book = library.books.find((item) => item.id === bookId)
+  if (book && (status.rangeStart > 0 || status.rangeEnd < book.pageCount - 1)) {
+    const ok = await ui.confirm({
+      title: COPY.reflow.exportTitle,
+      message: COPY.reflow.exportPartial,
+      confirmText: COPY.reflow.moreExport
+    })
+    if (!ok) return
+  }
+  try {
+    const result = await window.api.reflow.exportEpub(bookId)
+    if (!result.path) {
+      ui.toast(COPY.reflow.exportCanceled)
+      return
+    }
+    ui.toast(COPY.reflow.exportDone(result.path), 'success', 6500)
+  } catch (error) {
+    ui.toast((error as Error).message, 'error', 5200)
+  }
+}
+
+async function cleanupReflowOcr(bookId: string): Promise<void> {
+  const status = reflowStatuses[bookId] ?? (await refreshReflow(bookId))
+  const ok = await ui.confirm({
+    title: COPY.reflow.cleanupOcrTitle,
+    message: COPY.reflow.cleanupOcrMessage(formatBytes(status.ocrBytes)),
+    confirmText: COPY.reflow.moreCleanOcr,
+    danger: true
+  })
+  if (!ok) return
+  try {
+    await window.api.reflow.cleanupOcr(bookId)
+    await refreshReflow(bookId)
+    ui.toast(COPY.reflow.cleanupDone, 'success')
+  } catch (error) {
+    ui.toast((error as Error).message, 'error', 5200)
+  }
+}
+
+async function syncAfterArtifactsCleanup(bookId: string): Promise<void> {
+  if (!reading.open || reading.bookId !== bookId || reading.mode !== 'reflow') return
+  const conv =
+    library.conversations.find((item) => item.id === reading.conversationId) ??
+    (library.activeConversation?.bookId === bookId ? library.activeConversation : null)
+  if (!conv) {
+    await reading.leave()
+    return
+  }
+  const switched = await reading.switchMode('original', {
+    chapterIndex: conv.reflowChapter,
+    charOffset: conv.reflowOffset,
+    page: conv.pdfPage,
+    offset: conv.pdfOffset
+  })
+  if (!switched) await reading.leave()
+}
+
+async function cleanupReflowArtifacts(bookId: string): Promise<void> {
+  const status = reflowStatuses[bookId] ?? (await refreshReflow(bookId))
+  const ok = await ui.confirm({
+    title: COPY.reflow.cleanupArtifactsTitle,
+    message: COPY.reflow.cleanupArtifactsMessage(formatBytes(status.bytes)),
+    confirmText: COPY.reflow.moreCleanArtifacts,
+    danger: true
+  })
+  if (!ok) return
+  try {
+    await window.api.reflow.cleanupArtifacts(bookId)
+    try {
+      await library.refreshConversations()
+    } catch {
+      /* 列表刷新失败不阻断退出重排视图 */
+    }
+    reflow.invalidate(bookId)
+    await refreshReflow(bookId)
+    await syncAfterArtifactsCleanup(bookId)
+    await ensureDetail(bookId, true)
+    ui.toast(COPY.reflow.cleanupArtifactsDone, 'success')
+  } catch (error) {
+    ui.toast((error as Error).message, 'error', 5200)
+  }
 }
 
 function targetConversation(bookId: string): Conversation | null {
@@ -883,6 +1106,13 @@ function formatChars(n: number): string {
               <div v-if="expanded.includes(book.id)" class="book-body">
                 <div v-if="loadingBook[book.id]" class="book-loading">{{ COPY.chat.loading }}</div>
                 <template v-else-if="details[book.id]">
+                  <div v-if="book.format === 'pdf'" class="reflow-book-info">
+                    <span class="reflow-book-label">{{ COPY.reflow.dataTitle }}</span>
+                    <span>{{ reflowStatusText(book.id) }}</span>
+                    <span v-if="reflowStatuses[book.id]?.hasOcrData" class="faint">
+                      · {{ COPY.reflow.dataOcrSize }} {{ formatBytes(reflowStatuses[book.id].ocrBytes) }}
+                    </span>
+                  </div>
                   <div class="book-actions">
                     <button class="btn sm" @click="openLatest(book.id)">
                       <AppIcon name="bookOpen" :size="14" />
@@ -891,6 +1121,16 @@ function formatChars(n: number): string {
                     <button class="btn sm" @click="restartBook(book.id)">
                       <AppIcon name="rotate" :size="14" />
                       {{ COPY.settings.documents.restart }}
+                    </button>
+                    <button
+                      v-if="book.format === 'pdf'"
+                      class="btn sm"
+                      data-reflow-menu
+                      @click.stop="openReflowMenu($event, book.id)"
+                    >
+                      <AppIcon name="layers" :size="14" />
+                      {{ COPY.reflow.dataTitle }}
+                      <AppIcon name="chevronDown" :size="12" />
                     </button>
                     <button
                       v-if="book.format !== 'pdf'"
@@ -1035,6 +1275,21 @@ function formatChars(n: number): string {
         </div>
       </section>
     </div>
+
+    <ReflowDialog
+      v-if="reflowDialog"
+      :book-id="reflowDialog.bookId"
+      :page-count="reflowDialog.pageCount"
+      :current-page="reflowDialog.currentPage"
+      :mode="reflowDialog.mode"
+      @close="reflowDialog = null"
+      @started="reflowDialog = null"
+    />
+    <ReflowJobPanel
+      v-if="reflowPanelBook && reflowStatuses[reflowPanelBook]"
+      :status="reflowStatuses[reflowPanelBook]"
+      @close="reflowPanelBook = null"
+    />
   </div>
 </template>
 
@@ -1402,6 +1657,23 @@ function formatChars(n: number): string {
   color: var(--text-tertiary);
   font-size: var(--text-xs);
   padding: 8px 0;
+}
+.reflow-book-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
+}
+.reflow-book-label {
+  font-weight: 600;
+  color: var(--text-primary);
 }
 .book-actions {
   display: flex;

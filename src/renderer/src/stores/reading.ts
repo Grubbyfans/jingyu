@@ -1,8 +1,19 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import type { Conversation, ReaderChapter } from '@shared/types'
+import type { Conversation, ReaderChapter, ReflowAnchor } from '@shared/types'
 import { COPY } from '@shared/copy'
 import { useLibraryStore } from './library'
+
+interface OriginalTarget {
+  page: number
+  offset: number
+  highlight: { x: number; y: number; width: number; height: number } | null
+}
+
+interface ReflowTarget {
+  chapterIndex: number
+  charOffset: number
+}
 
 /**
  * 沉浸阅读：当前会话的一种视图，与聊天共享同一条阅读进度
@@ -13,8 +24,9 @@ export const useReadingStore = defineStore('reading', () => {
   const library = useLibraryStore()
 
   const open = ref(false)
-  const mode = ref<'text' | 'pdf'>('text')
+  const mode = ref<'text' | 'pdf' | 'reflow'>('text')
   const conversationId = ref<string | null>(null)
+  const bookId = ref<string | null>(null)
   const chapters = ref<ReaderChapter[]>([])
   const loadingInitial = ref(false)
   const loadingNext = ref(false)
@@ -24,6 +36,9 @@ export const useReadingStore = defineStore('reading', () => {
   const error = ref<string | null>(null)
   const initialOffset = ref(0)
   const inited = ref(false)
+  const originalTarget = ref<OriginalTarget | null>(null)
+  const reflowTarget = ref<ReflowTarget | null>(null)
+  const reflowReturn = ref<ReflowTarget | null>(null)
 
   let gen = 0
   let saveTimer: number | null = null
@@ -59,13 +74,29 @@ export const useReadingStore = defineStore('reading', () => {
     const token = gen
     clearSave()
     resetData()
-    open.value = true
     conversationId.value = conversation.id
+    bookId.value = conversation.bookId
+    originalTarget.value = null
+    reflowTarget.value = null
+    reflowReturn.value = null
     if (conversation.bookFormat === 'pdf') {
       mode.value = 'pdf'
+      if (conversation.readingMode === 'reflow') {
+        try {
+          const status = await window.api.reflow.status(conversation.bookId)
+          if (token !== gen) return
+          if (status.hasArtifact) mode.value = 'reflow'
+        } catch {
+          /* 产物不可用时回退原版 */
+        }
+      }
+      if (token !== gen) return
+      open.value = true
+      inited.value = true
       return
     }
     mode.value = 'text'
+    open.value = true
     initialOffset.value = conversation.charOffset
     loadingInitial.value = true
     try {
@@ -190,12 +221,105 @@ export const useReadingStore = defineStore('reading', () => {
     }
   }
 
+  async function saveReflowProgress(
+    chapterIndex: number,
+    charOffset: number,
+    page: number,
+    offset: number,
+    lowConfidence?: boolean
+  ): Promise<void> {
+    if (!conversationId.value) return
+    try {
+      const conversation = await window.api.reflow.saveProgress(conversationId.value, {
+        mode: 'reflow',
+        chapterIndex,
+        charOffset,
+        page,
+        offset,
+        lowConfidence
+      })
+      library.applyConversation(conversation)
+    } catch {
+      /* 进度保存失败不打断阅读 */
+    }
+  }
+
+  async function persistMode(
+    next: 'original' | 'reflow',
+    anchor: ReflowAnchor
+  ): Promise<void> {
+    if (!conversationId.value) return
+    try {
+      const conversation = await window.api.reflow.saveProgress(conversationId.value, {
+        mode: next,
+        chapterIndex: anchor.chapterIndex,
+        charOffset: anchor.charOffset,
+        page: anchor.page,
+        offset: anchor.offset
+      })
+      library.applyConversation(conversation)
+    } catch {
+      /* 模式记录失败不影响当前阅读 */
+    }
+  }
+
+  async function switchMode(
+    next: 'original' | 'reflow',
+    anchor: ReflowAnchor
+  ): Promise<boolean> {
+    if (mode.value === 'text' || mode.value === next) return false
+    if (next === 'reflow') {
+      reflowTarget.value = { chapterIndex: anchor.chapterIndex, charOffset: anchor.charOffset }
+      reflowReturn.value = null
+    } else {
+      originalTarget.value = { page: anchor.page, offset: anchor.offset, highlight: null }
+      reflowReturn.value = null
+    }
+    mode.value = next === 'reflow' ? 'reflow' : 'pdf'
+    await persistMode(next, anchor)
+    return true
+  }
+
+  /** 从重排进入临时原页对照，保留返回入口且不覆盖重排阅读位置。 */
+  function viewOriginal(
+    anchor: ReflowAnchor,
+    highlight: { x: number; y: number; width: number; height: number } | null,
+    current: ReflowTarget
+  ): void {
+    reflowReturn.value = { ...current }
+    originalTarget.value = { page: anchor.page, offset: anchor.offset, highlight }
+    mode.value = 'pdf'
+  }
+
+  function returnToReflow(): void {
+    if (!reflowReturn.value) return
+    reflowTarget.value = { ...reflowReturn.value }
+    reflowReturn.value = null
+    originalTarget.value = null
+    mode.value = 'reflow'
+  }
+
+  /** 主动结束原页对照：清除返回入口，并把原版记录为上次有效模式。 */
+  function endComparison(anchor: ReflowAnchor): void {
+    reflowReturn.value = null
+    originalTarget.value = null
+    void persistMode('original', anchor)
+  }
+
+  function clearOriginalTarget(): void {
+    originalTarget.value = null
+  }
+
   async function leave(): Promise<void> {
     if (mode.value === 'text') await flush()
     gen++
     open.value = false
     mode.value = 'text'
     conversationId.value = null
+    bookId.value = null
+    originalTarget.value = null
+    reflowTarget.value = null
+    reflowReturn.value = null
     clearSave()
     resetData()
   }
@@ -204,6 +328,7 @@ export const useReadingStore = defineStore('reading', () => {
     open,
     mode,
     conversationId,
+    bookId,
     chapters,
     loadingInitial,
     loadingNext,
@@ -214,11 +339,20 @@ export const useReadingStore = defineStore('reading', () => {
     initialOffset,
     inited,
     totalChapters,
+    originalTarget,
+    reflowTarget,
+    reflowReturn,
     enter,
     leave,
     loadNext,
     loadPrev,
     queueSave,
-    flush
+    flush,
+    switchMode,
+    viewOriginal,
+    returnToReflow,
+    endComparison,
+    clearOriginalTarget,
+    saveReflowProgress
   }
 })
