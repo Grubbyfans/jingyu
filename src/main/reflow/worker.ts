@@ -6,7 +6,12 @@
 import { mkdir, readFile, writeFile } from 'fs/promises'
 import { join } from 'path'
 import type { ReflowPageImage, ReflowPageRecord, ReflowVisualRequest } from '@shared/types'
-import { REFLOW_IMAGE_DPI, REFLOW_MAX_PAGE_IMAGES, REFLOW_OCR_DPI } from '@shared/constants'
+import {
+  REFLOW_IMAGE_DPI,
+  REFLOW_MAX_PAGE_IMAGES,
+  REFLOW_OCR_DPI,
+  REFLOW_TEXT_ENGINE
+} from '@shared/constants'
 import { normalizeReflowText } from './text'
 
 type Port = {
@@ -903,7 +908,7 @@ async function extractPage(
         confidence,
         lowConfidence,
         error,
-        engine: source === 'ocr' ? 'pending-ocr' : 'pdfjs-text-v1'
+        engine: source === 'ocr' ? 'pending-ocr' : REFLOW_TEXT_ENGINE
       },
       images,
       pendingOcr,

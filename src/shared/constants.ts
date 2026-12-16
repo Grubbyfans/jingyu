@@ -108,6 +108,28 @@ export const PDF_MAX_CANVAS_PIXELS = 16_000_000
 export const PDF_RANGE_CHUNK = 262144
 export const PDF_MAX_RANGE_BYTES = 32 * 1024 * 1024
 export const PDF_THUMBNAIL_WIDTH = 240
+
+/** 重排与 OCR 参数：默认 200 DPI、CPU 推理、单任务单页处理 */
+export const REFLOW_ALGORITHM_VERSION = 'reflow-2'
+export const REFLOW_TEXT_ENGINE = 'pdfjs-text-v2'
+export const REFLOW_OCR_ENGINE = 'ppocr-v6-small'
+export const REFLOW_OCR_ENGINE_TAG = 'ppocr-v6-small@200dpi-v2'
+export const REFLOW_OCR_DPI = 200
+export const REFLOW_IMAGE_DPI = 130
+export const REFLOW_LOW_CONFIDENCE = 0.75
+export const REFLOW_MAX_PAGE_IMAGES = 3
+export const REFLOW_WORKER_RESTART_PAGES = 120
+export const REFLOW_MAX_CONSECUTIVE_FAILURES = 15
+/** 每页临时文件与数据库写入的安全余量 */
+export const REFLOW_DISK_MARGIN_BYTES = 30 * 1024 * 1024
+export const OCR_PAGE_ESTIMATE_BYTES = 240 * 1024
+export const REFLOW_PAGE_ESTIMATE_BYTES = 90 * 1024
+/** 隐藏渲染窗口：请求超时、复用与内存回收 */
+export const REFLOW_RENDER_OPEN_TIMEOUT_MS = 60_000
+export const REFLOW_REGION_TIMEOUT_MS = 30_000
+export const REFLOW_PAGE_RENDER_TIMEOUT_MS = 90_000
+export const REFLOW_RENDERER_RECYCLE_RENDERS = 48
+export const REFLOW_RENDERER_MEMORY_LIMIT_MB = 640
 export const MIN_SIDEBAR_WIDTH = 224
 export const MAX_SIDEBAR_WIDTH = 420
 export const DEFAULT_SIDEBAR_WIDTH = 256

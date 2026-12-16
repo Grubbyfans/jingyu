@@ -26,7 +26,9 @@ import {
   REFLOW_MAX_CONSECUTIVE_FAILURES,
   REFLOW_MAX_PAGE_IMAGES,
   REFLOW_OCR_DPI,
+  REFLOW_OCR_ENGINE_TAG,
   REFLOW_PAGE_ESTIMATE_BYTES,
+  REFLOW_TEXT_ENGINE,
   REFLOW_WORKER_RESTART_PAGES
 } from '@shared/constants'
 import * as repo from '../database/repo'
@@ -34,6 +36,7 @@ import * as reflowRepo from '../database/reflowRepo'
 import type { ReflowArtifact } from '../database/reflowRepo'
 import { recoverChapters, chapterOffsetToAnchor, pageToChapterOffset } from './structure'
 import type { OutlineAnchor } from './structure'
+import { normalizeReflowText } from './text'
 import type { ArtifactChapter } from './artifact'
 import { moveDir, newVersion, removeDir, writeArtifact } from './artifact'
 import { RegionRenderer } from './regionRenderer'
@@ -266,6 +269,10 @@ class OcrClient {
     return this.request('recognize', { image }, 3 * 60_000) as Promise<OcrRawResult>
   }
 
+  isAlive(): boolean {
+    return this.child !== null
+  }
+
   async stop(): Promise<void> {
     const child = this.child
     this.child = null
@@ -300,10 +307,37 @@ function normalizeOcrRect(
   ]
 }
 
-function ocrNoise(text: string): boolean {
+const OCR_AMBIGUOUS_ONLY_RE =
+  /^[\uFFFD\u25A1\u25A0\u25A2\u25A3\u25CB\u25CFOo0Il1|_~`^.,:;!?\-+=*C]+$/
+
+function ocrNoise(text: string, confidence?: number | null): boolean {
   const compact = text.replace(/\s+/g, '')
   if (!compact) return true
-  return !/[A-Za-z0-9\u3400-\u9fff]/.test(compact)
+  if (typeof confidence === 'number' && confidence < 0.35) return true
+  if (OCR_AMBIGUOUS_ONLY_RE.test(compact)) return true
+  const boxes = (compact.match(/[\u25A1\u25A0\u25A2\u25A3\u25CB\u25CF]/g) ?? []).length
+  if (boxes > 0 && boxes / compact.length > 0.12) return true
+  const repeated = (compact.match(/[O0\u25A1\u25A0C]{3,}/g) ?? []).join('').length
+  if (repeated / compact.length > 0.35) return true
+  const cjk = (compact.match(/[\u3400-\u9fff]/g) ?? []).length
+  const alnum = (compact.match(/[A-Za-z0-9]/g) ?? []).length
+  if (cjk === 0 && alnum === 0) return true
+  if (cjk === 0) {
+    const confusable = (compact.match(/[Oo0Il1|~`^]/g) ?? []).length
+    if (confusable / compact.length > 0.5 && !/[a-z]{3,}/.test(compact)) return true
+    return false
+  }
+  const confusable = (compact.match(/[Oo0Il1|~`^]/g) ?? []).length
+  if (confusable / compact.length > 0.65 && cjk / compact.length < 0.2) return true
+  return false
+}
+
+function ocrTextGarbageRatio(text: string): number {
+  const compact = text.replace(/\s+/g, '')
+  if (!compact) return 1
+  const garbage =
+    compact.match(/[\uFFFD\u25A1\u25A0\u25A2\u25A3\u25CB\u25CF]/g)?.length ?? 0
+  return garbage / compact.length
 }
 
 function buildOcrLines(
@@ -312,7 +346,7 @@ function buildOcrLines(
   height: number
 ): ReflowPageRecord['lines'] {
   const items = (raw.results ?? [])
-    .filter((item) => item.text?.trim() && !ocrNoise(item.text))
+    .filter((item) => item.text?.trim() && !ocrNoise(item.text, item.confidence))
     .sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x)
   const groups: { center: number; height: number; items: typeof items }[] = []
   for (const item of items) {
@@ -337,6 +371,7 @@ function buildOcrLines(
     let minY = Infinity
     let maxY = -Infinity
     let confidenceSum = 0
+    let confidenceWeight = 0
     for (const item of group.items) {
       if (text && /[A-Za-z0-9]$/.test(text) && /^[A-Za-z0-9]/.test(item.text)) text += ' '
       text += item.text
@@ -344,9 +379,11 @@ function buildOcrLines(
       maxX = Math.max(maxX, item.box.x + item.box.width)
       minY = Math.min(minY, item.box.y)
       maxY = Math.max(maxY, item.box.y + item.box.height)
-      confidenceSum += item.confidence
+      const weight = Math.max(1, item.text.replace(/\s+/g, '').length)
+      confidenceSum += item.confidence * weight
+      confidenceWeight += weight
     }
-    const clean = text.replace(/\s+/g, ' ').trim()
+    const clean = normalizeReflowText(text)
     if (!clean || ocrNoise(clean)) continue
     const [x, y, lineWidth, lineHeight] = normalizeOcrRect(
       minX,
@@ -363,7 +400,7 @@ function buildOcrLines(
       width: lineWidth,
       height: lineHeight,
       size: Math.min(Math.max((maxY - minY) / height, 0.002), 0.2),
-      confidence: group.items.length > 0 ? confidenceSum / group.items.length : 0
+      confidence: confidenceWeight > 0 ? confidenceSum / confidenceWeight : 0
     })
   }
   return lines
@@ -457,12 +494,23 @@ async function finalizeOcrRecord(
   const width = result.imageWidth ?? 1
   const height = result.imageHeight ?? 1
   const lines = buildOcrLines(raw, width, height)
-  const confidence =
-    lines.length > 0
-      ? lines.reduce((sum, line) => sum + (line.confidence ?? 0), 0) / lines.length
-      : 0
+  let confidenceWeight = 0
+  let confidenceSum = 0
+  for (const line of lines) {
+    const weight = Math.max(1, (line.text ?? '').replace(/\s+/g, '').length)
+    confidenceSum += (line.confidence ?? 0) * weight
+    confidenceWeight += weight
+  }
+  const confidence = confidenceWeight > 0 ? confidenceSum / confidenceWeight : 0
+  const text = lines.map((line) => line.text).join('\n')
+  const garbageRatio = ocrTextGarbageRatio(text)
+  const usable =
+    lines.length > 0 &&
+    garbageRatio <= 0.18 &&
+    confidence >= 0.42 &&
+    text.replace(/\s+/g, '').length >= 4
   let images: ReflowPageImage[] = []
-  if (result.ocrImage && lines.length > 0) {
+  if (result.ocrImage && usable) {
     try {
       images = await cropOcrFigures(result.ocrImage, lines, width, height, result.record.page, imageDir)
     } catch {
@@ -472,14 +520,18 @@ async function finalizeOcrRecord(
   void bookId
   return {
     page: result.record.page,
-    source: lines.length > 0 ? 'ocr' : 'failed',
-    text: lines.map((line) => line.text).join('\n'),
-    lines,
+    source: usable ? 'ocr' : 'failed',
+    text: usable ? text : '',
+    lines: usable ? lines : [],
     images,
-    confidence,
-    lowConfidence: lines.length > 0 && confidence < REFLOW_LOW_CONFIDENCE,
-    error: lines.length > 0 ? null : '未识别到文字',
-    engine: lines.length > 0 ? 'ppocr-v6-small@200dpi' : 'failed'
+    confidence: usable ? confidence : null,
+    lowConfidence: usable && confidence < REFLOW_LOW_CONFIDENCE,
+    error: usable
+      ? null
+      : lines.length > 0
+        ? 'OCR 识别质量过低，请查看原页'
+        : '未识别到文字',
+    engine: usable ? REFLOW_OCR_ENGINE_TAG : 'failed'
   }
 }
 
@@ -903,11 +955,35 @@ async function runJob(
   }
 
   const ensureOcr = async (): Promise<OcrClient> => {
-    if (ocrRef.current) return ocrRef.current
+    if (ocrRef.current?.isAlive()) return ocrRef.current
+    if (ocrRef.current) {
+      const dead = ocrRef.current
+      ocrRef.current = null
+      await dead.stop().catch(() => undefined)
+    }
     const next = new OcrClient()
     await next.start(modelDir())
     ocrRef.current = next
     return next
+  }
+
+  const recognizeWithRetry = async (image: ArrayBuffer): Promise<OcrRawResult> => {
+    let lastError: unknown = null
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const ocr = await ensureOcr()
+        return await ocr.recognize(image)
+      } catch (error) {
+        lastError = error
+        const dead = ocrRef.current
+        ocrRef.current = null
+        await dead?.stop().catch(() => undefined)
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 400))
+        }
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error('OCR 识别失败')
   }
 
   const failedRecord = (page: number, message: string): ReflowPageRecord => ({
@@ -977,24 +1053,22 @@ async function runJob(
     let ocrImage = result.ocrImage
     let imageWidth = result.imageWidth ?? 0
     let imageHeight = result.imageHeight ?? 0
-    if (!ocrImage && result.ocrRenderNeeded) {
-      try {
-        const rendered = await ensureRegionRenderer().renderPage(book.filePath, page, REFLOW_OCR_DPI)
-        const buffer = rendered.data
-        ocrImage = buffer.buffer.slice(
-          buffer.byteOffset,
-          buffer.byteOffset + buffer.byteLength
-        ) as ArrayBuffer
-        imageWidth = rendered.width
-        imageHeight = rendered.height
-      } catch (renderError) {
-        if (process.env.JINGYU_REFLOW_DEBUG) console.warn('[reflow-ocr-render]', renderError)
-      }
+    try {
+      // 优先由 Chromium 隐藏渲染窗口栅格化，避免 Node Canvas 缺字回退成方框后送入 OCR
+      const rendered = await ensureRegionRenderer().renderPage(book.filePath, page, REFLOW_OCR_DPI)
+      const buffer = rendered.data
+      ocrImage = buffer.buffer.slice(
+        buffer.byteOffset,
+        buffer.byteOffset + buffer.byteLength
+      ) as ArrayBuffer
+      imageWidth = rendered.width
+      imageHeight = rendered.height
+    } catch (renderError) {
+      if (process.env.JINGYU_REFLOW_DEBUG) console.warn('[reflow-ocr-render]', renderError)
     }
     if (!ocrImage) return failedRecord(page, 'OCR 页面渲染失败')
     try {
-      const ocr = await ensureOcr()
-      const raw = await ocr.recognize(ocrImage)
+      const raw = await recognizeWithRetry(ocrImage)
       ocrPagesSinceRestart++
       return await finalizeOcrRecord(
         book.id,
@@ -1007,6 +1081,17 @@ async function runJob(
     }
   }
 
+  const reusableEngines = new Set<string>([REFLOW_TEXT_ENGINE, REFLOW_OCR_ENGINE_TAG])
+  const commitRecord = (
+    page: number,
+    record: ReflowPageRecord,
+    existing: ReflowPageRecord | null
+  ): ReflowPageRecord => {
+    const preserved =
+      record.source === 'failed' && existing && existing.source !== 'failed' ? existing : record
+    reflowRepo.savePage(bookId, preserved)
+    return preserved
+  }
   try {
     try {
       const client = await ensureWorker()
@@ -1024,7 +1109,7 @@ async function runJob(
         existingPage &&
         existingPage.source !== 'failed' &&
         !!existingPage.engine &&
-        existingPage.engine !== 'failed' &&
+        reusableEngines.has(existingPage.engine) &&
         (existingPage.images ?? []).every((image) => existsSync(join(dir, 'images', image.file)))
 
       if (canReuse && existingPage) {
@@ -1039,8 +1124,11 @@ async function runJob(
 
       const active = await ensureWorker()
       try {
-        const record = await extractRecord(active, page, plan?.needsOcr ?? false)
-        reflowRepo.savePage(bookId, record)
+        const record = commitRecord(
+          page,
+          await extractRecord(active, page, plan?.needsOcr ?? false),
+          existingPage
+        )
         job.processed++
         job.cursor = page + 1
         if (record.source === 'ocr') job.ocrPages++
@@ -1069,6 +1157,7 @@ async function runJob(
           throw new Error('连续多页处理失败，任务已停止')
         }
       } catch (pageError) {
+        if ((pageError as Error).message === '连续多页处理失败，任务已停止') throw pageError
         // PDF 进程级失败：重启后重试当前页；仍失败则结束任务
         await clientRef.current?.stop()
         clientRef.current = null
@@ -1077,8 +1166,11 @@ async function runJob(
         await new Promise((resolve) => setTimeout(resolve, 500))
         try {
           const retry = await ensureWorker()
-          const record = await extractRecord(retry, page, plan?.needsOcr ?? false)
-          reflowRepo.savePage(bookId, record)
+          const record = commitRecord(
+            page,
+            await extractRecord(retry, page, plan?.needsOcr ?? false),
+            existingPage
+          )
           job.processed++
           job.cursor = page + 1
           if (record.source === 'failed') {
@@ -1091,21 +1183,29 @@ async function runJob(
           reflowRepo.updateJob(job)
           emitStatus(bookId)
         } catch {
-          reflowRepo.savePage(bookId, {
+          const preserved = commitRecord(
             page,
-            source: 'failed',
-            text: '',
-            lines: [],
-            images: [],
-            confidence: null,
-            lowConfidence: false,
-            error: (pageError as Error).message,
-            engine: 'failed'
-          })
+            {
+              page,
+              source: 'failed',
+              text: '',
+              lines: [],
+              images: [],
+              confidence: null,
+              lowConfidence: false,
+              error: (pageError as Error).message,
+              engine: 'failed'
+            },
+            existingPage
+          )
           job.processed++
           job.cursor = page + 1
-          job.failedPages++
-          consecutiveFailures++
+          if (preserved.source === 'failed') {
+            job.failedPages++
+            consecutiveFailures++
+          } else {
+            consecutiveFailures = 0
+          }
           reflowRepo.updateJob(job)
           emitStatus(bookId)
           if (consecutiveFailures >= REFLOW_MAX_CONSECUTIVE_FAILURES) {
