@@ -33,6 +33,7 @@ V0.6 在原有 PDF.js 原版阅读之上增加完全离线的「重排阅读」�
 - **插图与区域**：位图优先直接解码；矢量插图、公式、复杂表格由隐藏渲染窗口按区域栅格化（公式/表格用 PNG，照片用 JPEG），完整裁剪并校验非空白。公式与表格图片渲染成功后不再在正文重复；失败时保留正文并显示缺失提示与原页入口。整页扫描图不会当作插图重复插入。
 - **隐藏渲染器稳定性**：窗口复用已打开 PDF，每 48 次渲染或内存超过 640 MB 自动回收，超时/崩溃后自动重建；渲染器运行在 sandbox + contextIsolation 中，仅能通过一次性 token 读取当前书籍，不开放任意文件读取。
 - **查看原页**：按当前段落或缺失块定位原页并高亮区域，提供常驻「返回重排位置」，不覆盖重排进度。
+- **统一目录**：原版 PDF 与重排阅读共用同一目录树组件，支持目录搜索（保留命中项及祖先、清空恢复）、当前项高亮与祖先自动展开滚动定位、键盘 Enter/Space 操作与 ARIA 语义。层级归一化为 1–6 级，兼容跳级、缺 level 与旧重排产物；折叠状态分别按「PDF 书籍」和「重排书籍 + 产物版本」记忆，重新生成产物不会沿用旧版本折叠状态。
 - **数据管理**：书籍设置中的「重排数据」支持生成、查看进度、重新识别、重新生成、导出 EPUB、清理 OCR、清理重排产物；清理互不影响，删除书籍前停止关联任务并沿用会话保护规则。
 - **安全与离线**：不执行 PDF 内嵌脚本，不联网；OCR 模型随安装包分发；加密 PDF 密码只在内存中使用，不持久化，不通过 OCR 绕过权限限制。
 
@@ -221,6 +222,7 @@ npm run fixtures:reflow  # 仅生成 8 类 PDF 重排回归样本（e2e:reflow:r
 - `scripts/make-samples.cjs` 可重复生成核心样书；`npm run e2e` 每次会自动重建样本。生成的长卷 EPUB（1000 章）用于替代缺失的真实长篇回归核心路径（流式开始/结束、停止、章节跳转、历史保留、沉浸阅读），真实《遮天》EPUB / 《完美世界》TXT 缺失时对应断言标记为 skip 并说明原因；可用 `E2E_REAL_EPUB`、`E2E_REAL_TXT` 指定路径。
 - `npm run e2e:mobi` 默认依赖 `/Users/zhou/book` 下的 MOBI / AZW3 样书，可通过 `E2E_MOBI`、`E2E_AZW3` 覆盖；缺失时输出 SKIP 说明并以 0 退出。`npm run e2e:pdf` 缺失默认 PDF 时同样 skip，可通过 `E2E_PDF` 指定。
 - `npm run e2e:reflow` / `npm run e2e:reflow:crash` 默认优先使用 `E2E_PDF` 或 `/Users/zhou/book` 下的真实扫描 PDF；若两者都不存在会明确提示并回退到自动生成的 60 页文本 + 矢量图 PDF。设置 `E2E_REFLOW_SAMPLE=fixture` 可强制使用生成样本；数据目录可用 `E2E_REFLOW_DIR` / `E2E_REFLOW_CRASH_DIR` 覆盖。
+- `npm run e2e:pdf` 与 `npm run e2e:reflow` 均覆盖共享目录树：层级/ARIA 语义、折叠与搜索过滤、命中项跳转、当前项高亮、面板重开后的折叠保持；`e2e:pdf` 另外覆盖应用重载后的折叠持久化。
 - `npm run e2e:render` 需要系统 `node` 生成 fixtures（可用 `NODE_BIN` 指定），EPUBCheck 校验依赖 `/opt/homebrew/bin/epubcheck`（可选外部工具，未安装时对应断言会失败）。
 - `npm run e2e:database` 会预先在临时 userData 中生成 V0.1 旧版数据库与旧格式备份，验证启动时自动迁移前备份、设置页备份管理、恢复后重载、保留策略清理，以及损坏 / 非 SQLite 备份被拒绝且当前数据不变；不会触碰真实数据目录。
 - `npm run e2e:reflow:regression` 自动生成并覆盖 8 类确定性 PDF 样本（纯文本/多级目录/多栏、扫描 OCR、公式与跨页表格、矢量与混合插图、页眉页脚/空白页、旋转/CropBox/不同尺寸、超大页、损坏与单页失败），逐类校验 EPUB 结构、图片非空白/方向/裁剪、OCR 关键文本命中率与近似 CER、失败页缺失块与原页入口，并对比基线 `docs/reflow-regression-baseline.json`。详细指标、门槛与已知限制见 `docs/JingYu-PDF-重排回归基线.md`。EPUBCheck 为可选外部工具：存在时自动启用，未安装时标记 skip 并保留内置 EPUB 结构/链接/图片校验。更新基线使用 `E2E_UPDATE_BASELINE=1 npm run e2e:reflow:regression`；真实公开 PDF 扩展仍通过 `E2E_PDF=/path/to.pdf npm run e2e:reflow` 运行，不在仓库内分发。
@@ -262,6 +264,7 @@ npm run fixtures:reflow  # 仅生成 8 类 PDF 重排回归样本（e2e:reflow:r
   - `meta.history_migration` 取值 `pending`（首次升级且已有消息）/ `done`（新库或已完成）。为 `pending` 时启动后弹出一次确认：选择「立即整理」先用 better-sqlite3 在线备份到 `jingyu.db.backup-<时间戳>`，再按默认 10 轮整理并标记完成；选择「稍后」只标记完成，不删除任何消息。
   - 整理按 `role = 'assistant'` 统计完整轮次，按轮次首条消息 `rowid` 保留最新 N 轮并整轮删除更早轮次；从不删除进行中的纯用户轮次，也不修改 `chapter_index / char_offset`。备份失败会报错并保持 `pending`，下次启动可重试；任何失败路径都不会用空数据库覆盖原库。
   - 设置中的 `historyRetentionTurns` 缺省为 10，非法值自动归一到 10；降低保留轮数时，设置写入与全库整理在同一 SQLite 事务中完成。
+- **PDF 目录折叠状态**：使用版本化 localStorage 记录折叠节点，键为 `jingyu.outline.v1:pdf:<bookId>` 与 `jingyu.outline.v1:reflow:<bookId>:<artifactVersion>`；损坏或旧版本数据自动忽略，重新生成重排产物后使用新版本键。
 - 阅读进度与消息提交在单个 SQLite 事务中完成；章节跳转在同一事务内写入「跳转至 …」用户消息并更新 `chapter_index / char_offset`，失败则整体回滚；撤回同样以事务保证「删除消息」与「恢复位置」一致。
 - 无网络请求、无模型调用、无账号体系。窗口中的本地状态不请求任何在线服务，也不读写官方 Codex 客户端的登录凭证或配置。
 

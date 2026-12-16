@@ -652,15 +652,91 @@ async function main(win) {
   await shot(win, 'reflow-original-compare')
   await js(win, `document.querySelector('[data-reflow-return]').click()`)
   await waitFor(win, '!!document.querySelector("[data-reflow-reader]")', 15000, 'back to reflow')
-
+  await waitFor(win, '!!document.querySelector("[data-reflow-reader] .rf-unit")', 15000, 'reflow content after return')
+  await waitFor(
+    win,
+    `(()=>{const el=document.querySelector('.rf-position .rf-chapter-label'); return !!el && /\\d+\\s*\\/\\s*\\d+/.test(el.textContent||'')})()`,
+    15000,
+    'reflow position restored'
+  )
 
   // 3. 目录 / 搜索 / 书签
+  await sleep(200)
   await js(win, `document.querySelector('[data-reflow-outline]').click()`)
   await waitFor(win, '!!document.querySelector(".rf-panel")', 5000, 'outline panel')
-  const outline = await js(win, `document.querySelectorAll('.rf-outline-row').length`)
+  await waitFor(win, `document.querySelectorAll('.outline-row').length > 0`, 8000, 'outline rows')
+  const outlineInfo = await js(
+    win,
+    `(()=>{const rows=[...document.querySelectorAll('.outline-row')]; const tree=document.querySelector('[data-outline-tree]'); return {count:rows.length, titles:rows.map(r=>r.querySelector('.outline-title')?.textContent?.trim()||''), current:document.querySelectorAll('.outline-label.current').length, treeRole:tree?.querySelector('[role="tree"]')?.getAttribute('role')||'', rowRoles:rows.every(r=>r.getAttribute('role')==='treeitem'), search:!!document.querySelector('[data-outline-search]'), storageKey:tree?.dataset.outlineStorageKey||''}})()`
+  )
+  const outline = outlineInfo.count
   check('outline lists chapters', outline > 0, String(outline))
+  check(
+    'outline shared tree semantics and current item',
+    outlineInfo.treeRole === 'tree' &&
+      outlineInfo.rowRoles &&
+      outlineInfo.search &&
+      outlineInfo.current >= 1 &&
+      outlineInfo.storageKey ===
+        `jingyu.outline.v1:reflow:${encodeURIComponent(book.id)}:${encodeURIComponent(version)}`,
+    JSON.stringify({
+      treeRole: outlineInfo.treeRole,
+      rowRoles: outlineInfo.rowRoles,
+      search: outlineInfo.search,
+      current: outlineInfo.current,
+      storageKey: outlineInfo.storageKey
+    })
+  )
   await shot(win, 'reflow-outline')
-  await js(win, `document.querySelector('.rf-close').click()`)
+  const uniqueOutlineTitle = await js(
+    win,
+    `(()=>{const titles=[...document.querySelectorAll('.outline-title')].map(e=>e.textContent.trim()).filter(Boolean); const counts=new Map(); titles.forEach(t=>counts.set(t,(counts.get(t)||0)+1)); return titles.find(t=>counts.get(t)===1 && t.length>=2) || titles[0] || '';})()`
+  )
+  check('outline search title available', !!uniqueOutlineTitle, uniqueOutlineTitle)
+  await js(win, setValueExpr('[data-outline-search]', uniqueOutlineTitle))
+  await waitFor(
+    win,
+    `(()=>{const rows=[...document.querySelectorAll('.outline-row')]; return rows.length>0 && rows.length<=${outline} && rows.some(r=>r.textContent.includes(${JSON.stringify(uniqueOutlineTitle)}))})()`,
+    5000,
+    'outline search filter'
+  )
+  const filteredOutline = await js(win, `document.querySelectorAll('.outline-row').length`)
+  check(
+    'outline search filters chapters',
+    filteredOutline > 0 && filteredOutline <= outline,
+    `${outline} -> ${filteredOutline}`
+  )
+  await js(win, setValueExpr('[data-outline-search]', '__reflow_outline_no_match__'))
+  await waitFor(win, `!!document.querySelector('[data-outline-search-empty]')`, 5000, 'outline search empty')
+  const reflowOutlineEmptyText = await js(
+    win,
+    `document.querySelector('[data-outline-search-empty]')?.textContent.trim() || ''`
+  )
+  check('outline search empty state', /没有匹配/.test(reflowOutlineEmptyText), reflowOutlineEmptyText)
+  await js(win, `document.querySelector('[data-outline-search-clear]').click()`)
+  await waitFor(
+    win,
+    `document.querySelectorAll('.outline-row').length === ${outline}`,
+    5000,
+    'outline search cleared'
+  )
+  check('outline clear restores full list', true, String(outline))
+  await js(win, setValueExpr('[data-outline-search]', uniqueOutlineTitle))
+  await waitFor(win, `!!document.querySelector('[data-outline-search-clear]')`, 5000, 'outline search again')
+  const clickedFiltered = await js(
+    win,
+    `(()=>{const label=[...document.querySelectorAll('.outline-label')].find(b=>b.textContent.includes(${JSON.stringify(uniqueOutlineTitle)})); if(!label) return false; label.click(); return true})()`
+  )
+  check('outline filtered hit clicked', clickedFiltered, '')
+  await waitFor(win, '!document.querySelector(".rf-panel")', 5000, 'outline closes after jump')
+  check('outline jump keeps reflow reader', await js(win, `!!document.querySelector('[data-reflow-reader]')`), '')
+  await js(win, `document.querySelector('[data-reflow-outline]').click()`)
+  await waitFor(win, `document.querySelectorAll('.outline-row').length === ${outline}`, 5000, 'outline reopened')
+  const reopenedSearch = await js(win, `document.querySelector('[data-outline-search]')?.value || ''`)
+  check('outline search resets on reopen', reopenedSearch === '', reopenedSearch)
+  await js(win, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  await waitFor(win, '!document.querySelector(".rf-panel")', 5000, 'outline escape close')
+  check('outline escape closes panel', true, '')
 
   const keyword =
     (await js(

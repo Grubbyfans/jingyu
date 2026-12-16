@@ -5,6 +5,20 @@ import { parseMobi } from '../src/main/parsers/mobi'
 import { sliceChunk, computeChunkEnd } from '../src/shared/reader'
 import { findActiveTocIndex, matchesTocQuery } from '../src/shared/toc'
 import {
+  OUTLINE_MAX_LEVEL,
+  buildOutlineFromFlat,
+  buildOutlineStorageKey,
+  collectOutlineIds,
+  filterOutlineTree,
+  flattenOutlineRows,
+  normalizeOutlineLevel,
+  normalizeOutlineTree,
+  outlineAncestorIds,
+  parseOutlineCollapsed,
+  serializeOutlineCollapsed,
+  type OutlineNode
+} from '../src/shared/outline'
+import {
   chapterOffsetToAnchor,
   pageToChapterOffset,
   recoverChapters
@@ -49,6 +63,130 @@ function testTxt(file: string, expectEncodingHint: string) {
   check('total chars > 800', total > 800, String(total))
   check('no file heading leakage', !book.chapters[0].content.startsWith('第一章'), JSON.stringify(book.chapters[0].content.slice(0, 20)))
   return book
+}
+
+
+function testOutline() {
+  console.log('OUTLINE')
+  check('outline level missing defaults to 1', normalizeOutlineLevel(undefined) === 1 && normalizeOutlineLevel(null) === 1, '')
+  check('outline level invalid defaults to 1', normalizeOutlineLevel('abc') === 1 && normalizeOutlineLevel(0) === 1 && normalizeOutlineLevel(-3) === 1, '')
+  check('outline level floor and cap', normalizeOutlineLevel(2.9) === 2 && normalizeOutlineLevel(9) === OUTLINE_MAX_LEVEL, '')
+
+  const flat = buildOutlineFromFlat([
+    { id: 'a', title: '卷首', pageLabel: '1' },
+    { id: 'b', title: '跳级章', level: 3, pageLabel: '5' },
+    { id: 'c', title: '第二卷', level: 1 },
+    { id: 'd', title: '第二章', level: 2 },
+    { id: 'e', title: '跳级节', level: 4 },
+    { id: 'f', title: '更深节', level: 6 }
+  ])
+  check('flat outline roots', flat.map((node) => node.id).join(',') === 'a,c', flat.map((node) => node.id).join(','))
+  const b = flat[0].children[0]
+  const e = flat[1].children[0].children[0]
+  const f = e.children[0]
+  check('flat outline skipped level attaches nearest parent', b.level === 2 && b.id === 'b', `${b.id}:${b.level}`)
+  check('flat outline deeper skipped levels normalize', e.level === 3 && f.level === 4, `${e.level}/${f.level}`)
+  check('flat outline empty and single level', buildOutlineFromFlat([]).length === 0 && buildOutlineFromFlat([{ id: 'x', title: 'X' }, { id: 'y', title: 'Y' }]).every((node) => node.level === 1), '')
+  const flatDeep = buildOutlineFromFlat([
+    { id: 'l1', title: '1', level: 1 },
+    { id: 'l2', title: '2', level: 2 },
+    { id: 'l3', title: '3', level: 3 },
+    { id: 'l4', title: '4', level: 4 },
+    { id: 'l5', title: '5', level: 5 },
+    { id: 'l6', title: '6', level: 6 },
+    { id: 'l7', title: '7', level: 8 }
+  ])
+  const deepRows = flattenOutlineRows(flatDeep, new Set())
+  check('flat outline max level cap', deepRows.length === 7 && Math.max(...deepRows.map((row) => row.node.level)) === OUTLINE_MAX_LEVEL && deepRows[6].node.level === OUTLINE_MAX_LEVEL, deepRows.map((row) => row.node.level).join(','))
+
+  const nested = normalizeOutlineTree([
+    {
+      id: 'n1',
+      title: 'A',
+      children: [{ id: 'n2', title: 'B', children: [{ id: 'n3', title: 'C' }] }]
+    },
+    { id: 'n4', title: 'D' }
+  ])
+  check('nested outline levels', nested.length === 2 && nested[0].level === 1 && nested[0].children[0].level === 2 && nested[0].children[0].children[0].level === 3, '')
+  const deepNestedInput = {
+    id: 'd1',
+    title: '1',
+    children: undefined as { id: string; title: string; children?: unknown }[] | undefined
+  }
+  let cursor = deepNestedInput as { id: string; title: string; children?: unknown }
+  for (let i = 2; i <= 9; i++) {
+    const child = { id: `d${i}`, title: String(i), children: undefined as unknown }
+    cursor.children = [child]
+    cursor = child as { id: string; title: string; children?: unknown }
+  }
+  const deepNested = normalizeOutlineTree([deepNestedInput as never])
+  const deepFlat = flattenOutlineRows(deepNested, new Set())
+  check('nested outline caps depth and flattens extra levels', deepFlat.length === 9 && Math.max(...deepFlat.map((row) => row.node.level)) === OUTLINE_MAX_LEVEL && deepFlat.every((row) => row.node.level <= OUTLINE_MAX_LEVEL), deepFlat.map((row) => row.node.level).join(','))
+  const cycle: { id: string; title: string; children?: unknown[] } = { id: 'c1', title: '循环' }
+  cycle.children = [cycle]
+  const cycleResult = normalizeOutlineTree([cycle as never])
+  check('nested outline handles cyclic child references', flattenOutlineRows(cycleResult, new Set()).length === 1, '')
+
+  const tree = makeOutlineFixture()
+  const allRows = flattenOutlineRows(tree, new Set())
+  check('flatten outline rows', allRows.map((row) => row.node.id).join(',') === 'v1,c1,s1,c2,v2', allRows.map((row) => row.node.id).join(','))
+  const collapsedRoot = flattenOutlineRows(tree, new Set(['v1']))
+  check('flatten respects collapsed root', collapsedRoot.map((row) => row.node.id).join(',') === 'v1,v2', collapsedRoot.map((row) => row.node.id).join(','))
+  const collapsedChild = flattenOutlineRows(tree, new Set(['c1']))
+  check('flatten respects nested collapse', collapsedChild.map((row) => row.node.id).join(',') === 'v1,c1,c2,v2' && collapsedChild[1].collapsed, collapsedChild.map((row) => row.node.id).join(','))
+
+  const hit = filterOutlineTree(tree, '第二章')
+  check('outline filter keeps hit and ancestor', hit.length === 1 && hit[0].id === 'v1' && hit[0].children.length === 1 && hit[0].children[0].id === 'c2', JSON.stringify(hit))
+  const nestedHit = filterOutlineTree(tree, '第一节')
+  check('outline filter keeps nested ancestors', nestedHit.length === 1 && nestedHit[0].children[0].children[0].id === 's1', '')
+  const selfHit = filterOutlineTree(tree, '第一卷')
+  check('outline filter hides nonmatching descendants', selfHit.length === 1 && selfHit[0].id === 'v1' && selfHit[0].children.length === 0, '')
+  check('outline filter case insensitive', filterOutlineTree([{ id: 'en', title: 'Chapter One', level: 1, children: [] }], 'chapter').length === 1, '')
+  check('outline filter empty and miss', filterOutlineTree(tree, '  ') === tree && filterOutlineTree(tree, '不存在').length === 0, '')
+  check('outline ancestors', outlineAncestorIds(tree, 's1').join(',') === 'v1,c1' && outlineAncestorIds(tree, 'c2').join(',') === 'v1' && outlineAncestorIds(tree, 'v1').length === 0 && outlineAncestorIds(tree, 'missing').length === 0, '')
+  check('outline collect ids', collectOutlineIds(tree).size === 5, '')
+
+  const pdfKeyRaw = buildOutlineStorageKey('pdf', 'book-1')
+  const pdfKeySame = buildOutlineStorageKey('pdf', 'book-1')
+  const pdfKeyOther = buildOutlineStorageKey('pdf', 'book-2')
+  const reflowV1 = buildOutlineStorageKey('reflow', 'book-1', 'v1')
+  const reflowV2 = buildOutlineStorageKey('reflow', 'book-1', 'v2')
+  const reflowEmpty = buildOutlineStorageKey('reflow', 'book-1', '')
+  check('outline storage key isolates pdf by book', pdfKeyRaw === pdfKeySame && pdfKeyRaw !== pdfKeyOther, pdfKeyRaw)
+  check('outline storage key isolates reflow by artifact version', reflowV1 !== reflowV2 && reflowV1 !== reflowEmpty && reflowV1 !== pdfKeyRaw, `${reflowV1} | ${reflowV2}`)
+
+  const serialized = serializeOutlineCollapsed(['b', 'a', 'b'])
+  check('outline collapsed serialization roundtrip', parseOutlineCollapsed(serialized).join(',') === 'a,b', serialized)
+  check('outline collapsed parse invalid json', parseOutlineCollapsed('{oops').length === 0, '')
+  check('outline collapsed parse missing version', parseOutlineCollapsed(JSON.stringify({ collapsed: ['a'] })).length === 0, '')
+  check('outline collapsed parse wrong version', parseOutlineCollapsed(JSON.stringify({ version: 2, collapsed: ['a'] })).length === 0, '')
+  check('outline collapsed parse bad payload', parseOutlineCollapsed(JSON.stringify({ version: 1, collapsed: 'a' })).length === 0 && parseOutlineCollapsed(null).length === 0, '')
+  check('outline collapsed parse filters malformed ids', parseOutlineCollapsed(JSON.stringify({ version: 1, collapsed: ['a', '', 3, null, 'a', 'b'] })).join(',') === 'a,b', '')
+
+  const longEntries = Array.from({ length: 1822 }, (_, index) => ({
+    id: `ch-${index}`,
+    title: `第 ${index + 1} 章`,
+    level: index % 50 === 0 ? 1 : 2
+  }))
+  const longTree = buildOutlineFromFlat(longEntries)
+  const longRows = flattenOutlineRows(longTree, new Set())
+  const longHit = filterOutlineTree(longTree, '第 1000 章')
+  check('outline long flat tree 1822 nodes', longRows.length === 1822 && longTree.length === 37, `${longRows.length}/${longTree.length}`)
+  check('outline long filter narrows', flattenOutlineRows(longHit, new Set()).length === 2 && longHit.length === 1 && longHit[0].children[0]?.title === '第 1000 章', JSON.stringify(longHit.map((node) => [node.id, node.children.length])))
+}
+
+function makeOutlineFixture(): OutlineNode[] {
+  return normalizeOutlineTree([
+    {
+      id: 'v1',
+      title: '第一卷',
+      children: [
+        { id: 'c1', title: '第一章', children: [{ id: 's1', title: '第一节' }] },
+        { id: 'c2', title: '第二章' }
+      ]
+    },
+    { id: 'v2', title: '第二卷' }
+  ])
 }
 
 function testMobiSamples() {
@@ -773,6 +911,7 @@ async function main() {
   const off = 200
   check('deterministic', computeChunkEnd(text, off, 300) === computeChunkEnd(text, off, 300), '')
 
+  testOutline()
   testMobiSamples()
   testReflowStructure()
   testReflowLocalRetry()

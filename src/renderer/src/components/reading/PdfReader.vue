@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppIcon from '../common/AppIcon.vue'
 import ReflowDialog from './ReflowDialog.vue'
 import ReflowJobPanel from './ReflowJobPanel.vue'
+import OutlineTree from './OutlineTree.vue'
 import { useLibraryStore } from '../../stores/library'
 import { usePdfStore } from '../../stores/pdf'
 import { useReadingStore } from '../../stores/reading'
@@ -10,6 +11,12 @@ import { useReflowStore } from '../../stores/reflow'
 import { useUiStore } from '../../stores/ui'
 import { COPY } from '@shared/copy'
 import { PDF_MAX_CANVAS_PIXELS, PDF_MAX_SCALE, PDF_MIN_SCALE } from '@shared/constants'
+import {
+  buildOutlineStorageKey,
+  normalizeOutlineTree,
+  type OutlineInputNode,
+  type OutlineNode
+} from '@shared/outline'
 import {
   RenderingCancelledException,
   TextLayer,
@@ -59,14 +66,6 @@ const reflowButtonLabel = computed(() => {
 
 type PanelKind = 'outline' | 'search' | 'bookmarks' | null
 
-interface OutlineNode {
-  id: string
-  title: string
-  level: number
-  pageIndex: number | null
-  children: OutlineNode[]
-}
-
 interface SearchHit {
   page: number
   count: number
@@ -83,7 +82,7 @@ interface RenderRecord {
 const panel = ref<PanelKind>(null)
 const outline = ref<OutlineNode[]>([])
 const outlineState = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
-const outlineExpanded = ref<string[]>([])
+const outlineTargets = new Map<string, number | null>()
 const searchInput = ref<HTMLInputElement>()
 const searchQuery = ref('')
 const searchHits = ref<SearchHit[]>([])
@@ -621,7 +620,7 @@ async function loadOutline(): Promise<void> {
   if (outlineBookId !== pdf.bookId) {
     outlineBookId = pdf.bookId
     outline.value = []
-    outlineExpanded.value = []
+    outlineTargets.clear()
     outlineState.value = 'idle'
   }
   if (outlineState.value === 'ready' || outlineState.value === 'loading') return
@@ -631,16 +630,16 @@ async function loadOutline(): Promise<void> {
     const raw = await currentDoc.getOutline()
     if (!raw || raw.length === 0) {
       outline.value = []
+      outlineTargets.clear()
       outlineState.value = 'ready'
       return
     }
+    outlineTargets.clear()
     const build = async (
-      items: Awaited<ReturnType<typeof currentDoc.getOutline>>,
-      level: number
-    ): Promise<OutlineNode[]> => {
-      const nodes: OutlineNode[] = []
+      items: Awaited<ReturnType<typeof currentDoc.getOutline>>
+    ): Promise<OutlineInputNode[]> => {
+      const nodes: OutlineInputNode[] = []
       for (const item of items ?? []) {
-        const children = item.items?.length ? await build(item.items, level + 1) : []
         let pageIndex: number | null = null
         try {
           const dest =
@@ -656,45 +655,51 @@ async function loadOutline(): Promise<void> {
           pageIndex = null
         }
         outlineSeq += 1
+        const id = `pdf-outline-${outlineSeq}`
+        outlineTargets.set(id, pageIndex)
+        const children = item.items?.length ? await build(item.items) : []
         nodes.push({
-          id: `pdf-outline-${outlineSeq}`,
+          id,
           title: (item.title || '').trim() || COPY.common.unknown,
-          level,
-          pageIndex,
+          pageLabel: pageIndex != null ? String(pageIndex + 1) : undefined,
+          disabled: pageIndex == null,
           children
         })
       }
       return nodes
     }
-    outline.value = await build(raw, 0)
-    outlineExpanded.value = outline.value.filter((node) => node.children.length).map((node) => node.id)
+    outline.value = normalizeOutlineTree(await build(raw))
     outlineState.value = 'ready'
   } catch {
     outlineState.value = 'error'
   }
 }
 
-const outlineRows = computed(() => {
-  const rows: OutlineNode[] = []
+const outlineStorageKey = computed(() =>
+  pdf.bookId ? buildOutlineStorageKey('pdf', pdf.bookId) : null
+)
+
+const outlineActiveId = computed(() => {
+  let bestId: string | null = null
+  let bestPage = -Infinity
   const walk = (nodes: OutlineNode[]): void => {
     for (const node of nodes) {
-      rows.push(node)
-      if (node.children.length > 0 && outlineExpanded.value.includes(node.id)) walk(node.children)
+      const pageIndex = outlineTargets.get(node.id)
+      if (typeof pageIndex === 'number' && pageIndex <= pdf.page && pageIndex >= bestPage) {
+        bestId = node.id
+        bestPage = pageIndex
+      }
+      if (node.children.length > 0) walk(node.children)
     }
   }
   walk(outline.value)
-  return rows
+  return bestId
 })
 
-function toggleOutlineNode(id: string): void {
-  outlineExpanded.value = outlineExpanded.value.includes(id)
-    ? outlineExpanded.value.filter((item) => item !== id)
-    : [...outlineExpanded.value, id]
-}
-
-async function outlineJump(node: OutlineNode): Promise<void> {
-  if (node.pageIndex == null) return
-  await scrollToPage(node.pageIndex, 0)
+async function outlineJump(id: string): Promise<void> {
+  const pageIndex = outlineTargets.get(id)
+  if (pageIndex == null) return
+  await scrollToPage(pageIndex, 0)
 }
 
 function searchPreview(text: string, index: number, length: number): string {
@@ -1238,38 +1243,15 @@ onBeforeUnmount(() => {
             {{ COPY.pdf.loadFailed }}
           </div>
           <div v-else-if="outline.length === 0" class="pp-empty">{{ COPY.pdf.outlineEmpty }}</div>
-          <div v-else class="pp-list scroll-thin">
-            <div
-              v-for="node in outlineRows"
-              :key="node.id"
-              class="outline-row"
-              :style="{ paddingLeft: `${8 + node.level * 14}px` }"
-            >
-              <button
-                v-if="node.children.length > 0"
-                class="outline-toggle"
-                :aria-label="COPY.pdf.outlineLevel"
-                @click.stop="toggleOutlineNode(node.id)"
-              >
-                <AppIcon
-                  :name="outlineExpanded.includes(node.id) ? 'chevronDown' : 'chevronRight'"
-                  :size="12"
-                />
-              </button>
-              <span v-else class="outline-toggle spacer" />
-              <button
-                class="outline-label"
-                :class="{ current: node.pageIndex === pdf.page }"
-                :disabled="node.pageIndex == null"
-                @click="outlineJump(node)"
-              >
-                <span class="outline-title">{{ node.title }}</span>
-                <span v-if="node.pageIndex != null" class="outline-page">
-                  {{ node.pageIndex + 1 }}
-                </span>
-              </button>
-            </div>
-          </div>
+          <OutlineTree
+            v-else
+            :nodes="outline"
+            :active-id="outlineActiveId"
+            :storage-key="outlineStorageKey"
+            :empty-text="COPY.pdf.outlineEmpty"
+            :label="COPY.pdf.outline"
+            @select="outlineJump"
+          />
         </template>
 
         <template v-else-if="panel === 'search'">
@@ -1661,65 +1643,6 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow-y: auto;
   padding: 0 6px 8px;
-}
-.outline-row {
-  display: flex;
-  align-items: center;
-  min-height: 28px;
-}
-.outline-toggle {
-  flex: none;
-  width: 20px;
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-tertiary);
-  border-radius: 4px;
-}
-.outline-toggle:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-.outline-toggle.spacer {
-  pointer-events: none;
-}
-.outline-label {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 6px;
-  border-radius: 6px;
-  text-align: left;
-  color: var(--text-secondary);
-}
-.outline-label:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-.outline-label.current {
-  color: var(--accent-text);
-  background: var(--bg-active);
-}
-.outline-label:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-.outline-title {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--text-xs);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.outline-page {
-  flex: none;
-  font-size: var(--text-2xs);
-  color: var(--text-quaternary);
-  font-variant-numeric: tabular-nums;
 }
 .pp-search {
   flex: none;

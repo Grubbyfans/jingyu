@@ -142,6 +142,8 @@ export interface ReflowBlock {
 export interface ReflowChapterMeta {
   index: number
   title: string
+  /** 目录层级，旧产物缺失时按 1 处理 */
+  level?: number
   startPage: number
   endPage: number
   chars: number

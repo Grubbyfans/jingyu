@@ -217,11 +217,31 @@ async function main(win) {
   await waitFor(win, `document.querySelectorAll('.outline-row').length >= 10`, 8000, 'outline rows')
   const outlineInfo = await js(
     win,
-    `(()=>{const rows=[...document.querySelectorAll('.outline-row')]; return {count:rows.length, titles:rows.slice(0,10).map(r=>r.textContent.trim()), pages:rows.filter(r=>r.querySelector('.outline-page')).length}})()`
+    `(()=>{const rows=[...document.querySelectorAll('.outline-row')]; const tree=document.querySelector('[data-outline-tree]'); return {count:rows.length, titles:rows.slice(0,10).map(r=>r.textContent.trim()), pages:rows.filter(r=>r.querySelector('.outline-page')).length, treeRole:tree?.querySelector('[role="tree"]')?.getAttribute('role')||'', rowRoles:rows.every(r=>r.getAttribute('role')==='treeitem'), levels:[...new Set(rows.map(r=>Number(r.getAttribute('aria-level'))))], search:!!document.querySelector('[data-outline-search]'), storageKey:tree?.dataset.outlineStorageKey||'', current:document.querySelectorAll('.outline-label.current').length}})()`
   )
   check('outline loaded', outlineInfo.count >= 10 && outlineInfo.pages >= 10, JSON.stringify(outlineInfo))
+  check(
+    'outline shared tree semantics and current item',
+    outlineInfo.treeRole === 'tree' &&
+      outlineInfo.rowRoles &&
+      outlineInfo.search &&
+      outlineInfo.levels.length >= 2 &&
+      outlineInfo.current >= 1,
+    JSON.stringify({
+      treeRole: outlineInfo.treeRole,
+      rowRoles: outlineInfo.rowRoles,
+      levels: outlineInfo.levels,
+      search: outlineInfo.search,
+      current: outlineInfo.current
+    })
+  )
+  check(
+    'outline storage key scoped to pdf book',
+    outlineInfo.storageKey === `jingyu.outline.v1:pdf:${book.id}`,
+    outlineInfo.storageKey
+  )
   const expandedBefore = outlineInfo.count
-  const toggleExpr = `(()=>{const row=[...document.querySelectorAll('.outline-row')].find(r=>r.textContent.includes('正文')); const b=row?.querySelector('.outline-toggle'); if(!b) return false; b.click(); return true})()`
+  const toggleExpr = `(()=>{const row=[...document.querySelectorAll('.outline-row')].find(r=>r.textContent.includes('正文')); const b=row?.querySelector('button.outline-toggle'); if(!b) return false; b.click(); return true})()`
   await js(win, toggleExpr)
   await sleep(300)
   const collapsedCount = await js(win, `document.querySelectorAll('.outline-row').length`)
@@ -232,6 +252,92 @@ async function main(win) {
     'outline expands children',
     collapsedCount < expandedBefore && expandedAfter === expandedBefore,
     `${expandedBefore} -> ${collapsedCount} -> ${expandedAfter}`
+  )
+  const spaceToggleExpr = `(()=>{const row=[...document.querySelectorAll('.outline-row')].find(r=>r.textContent.includes('正文')); const b=row?.querySelector('button.outline-toggle'); if(!b) return false; b.focus(); b.dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true,cancelable:true})); return true})()`
+  await js(win, spaceToggleExpr)
+  await sleep(200)
+  const spaceCollapsed = await js(win, `document.querySelectorAll('.outline-row').length`)
+  await js(win, spaceToggleExpr)
+  await sleep(200)
+  const spaceExpanded = await js(win, `document.querySelectorAll('.outline-row').length`)
+  check(
+    'outline toggle keyboard space',
+    spaceCollapsed === collapsedCount && spaceExpanded === expandedBefore,
+    `${spaceCollapsed} -> ${spaceExpanded}`
+  )
+
+  const pickCollapsibleNonAncestorExpr = `(()=>{const rows=[...document.querySelectorAll('.outline-row')]; const curIdx=rows.findIndex(r=>r.querySelector('.outline-label.current')); const ancestors=new Set(); if(curIdx>=0){let min=99; for(let i=curIdx-1;i>=0;i--){const lv=Number(rows[i].getAttribute('aria-level'))||1; if(lv<min){ancestors.add(rows[i].dataset.outlineId); min=lv; if(lv===1) break;}}} const row=rows.find(r=>r.querySelector('button.outline-toggle')&&!ancestors.has(r.dataset.outlineId)&&!r.querySelector('.outline-label.current')); if(!row) return null; const id=row.dataset.outlineId; const label=row.querySelector('.outline-label')?.textContent?.replace(/\\s+/g,' ').trim()||''; row.querySelector('button.outline-toggle').click(); return {id,label};})()`
+  const persistedPick = await js(win, pickCollapsibleNonAncestorExpr)
+  check('outline collapse branch picked', !!persistedPick, JSON.stringify(persistedPick))
+  await sleep(200)
+  const persistedCount = await js(win, `document.querySelectorAll('.outline-row').length`)
+  check('outline branch collapsed', persistedCount < expandedBefore, `${expandedBefore} -> ${persistedCount}`)
+  await js(win, `document.querySelector('.pp-close').click()`)
+  await waitFor(win, `!document.querySelector('[data-pdf-panel]')`, 5000, 'outline panel closed after collapse')
+  await js(win, `document.querySelector('[data-pdf-outline]').click()`)
+  await waitFor(win, `document.querySelectorAll('.outline-row').length === ${persistedCount}`, 5000, 'outline collapse reopened')
+  const persistedState = await js(
+    win,
+    `(()=>{const row=[...document.querySelectorAll('.outline-row')].find(r=>r.dataset.outlineId===${JSON.stringify(persistedPick?.id)}); return {exists:!!row, expanded:row?.querySelector('button.outline-toggle')?.getAttribute('aria-expanded')||'', count:document.querySelectorAll('.outline-row').length, current:document.querySelectorAll('.outline-label.current').length}})()`
+  )
+  check(
+    'outline collapsed state persists panel reopen',
+    persistedState.exists && persistedState.expanded === 'false' && persistedState.count === persistedCount && persistedState.current >= 1,
+    JSON.stringify(persistedState)
+  )
+
+  await js(win, setValueExpr('[data-outline-search]', '不存在的目录项-测试'))
+  await waitFor(win, `!!document.querySelector('[data-outline-search-empty]')`, 5000, 'outline search empty')
+  const searchEmptyText = await js(win, `document.querySelector('[data-outline-search-empty]')?.textContent.trim()||''`)
+  check('outline search empty state', /没有匹配/.test(searchEmptyText), searchEmptyText)
+  await js(win, `document.querySelector('[data-outline-search-clear]').click()`)
+  await waitFor(win, `document.querySelectorAll('.outline-row').length === ${persistedCount}`, 5000, 'outline clear search restores fold')
+  check('outline clear search restores collapsed rows', true, String(persistedCount))
+
+  await js(win, setValueExpr('[data-outline-search]', '附录：本书档案资料来源'))
+  await waitFor(
+    win,
+    `(()=>{const rows=[...document.querySelectorAll('.outline-row')]; return rows.length>0 && rows.length<${persistedCount} && rows.some(r=>r.textContent.includes('附录：本书档案资料来源'))})()`,
+    5000,
+    'outline search filter'
+  )
+  const filteredInfo = await js(
+    win,
+    `(()=>{const rows=[...document.querySelectorAll('.outline-row')]; return {count:rows.length, includesOther:rows.some(r=>r.textContent.includes('封面'))}})()`
+  )
+  check(
+    'outline search keeps hits and ancestors',
+    filteredInfo.count >= 1 && filteredInfo.count < persistedCount && !filteredInfo.includesOther,
+    JSON.stringify(filteredInfo)
+  )
+  const keyboardJumped = await js(
+    win,
+    `(()=>{const label=[...document.querySelectorAll('.outline-label')].find(b=>b.textContent.includes('附录：本书档案资料来源')); if(!label) return false; label.focus(); label.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})); return true})()`
+  )
+  check('outline keyboard enter activated', keyboardJumped, '')
+  await waitFor(
+    win,
+    `document.querySelector('[data-pdf-page-input]')?.value === '578'`,
+    12000,
+    'outline keyboard destination page'
+  )
+  const currentAfterJump = await js(
+    win,
+    `(()=>{const label=document.querySelector('.outline-label.current'); if(!label) return null; return {text:label.textContent.trim(), aria:label.closest('.outline-row')?.getAttribute('aria-current')||''}})()`
+  )
+  check(
+    'outline current item highlighted after search jump',
+    !!currentAfterJump &&
+      currentAfterJump.text.includes('附录：本书档案资料来源') &&
+      currentAfterJump.aria === 'true',
+    JSON.stringify(currentAfterJump)
+  )
+  await js(win, `document.querySelector('[data-outline-search-clear]').click()`)
+  await waitFor(
+    win,
+    `!!document.querySelector('[data-outline-search]') && !document.querySelector('[data-outline-search-clear]')`,
+    5000,
+    'outline search cleared after jump'
   )
   const jumpedOutline = await js(
     win,
@@ -472,6 +578,37 @@ async function main(win) {
   await sleep(300)
   await shot(win, 'pdf-last-page')
 
+  await js(win, setValueExpr('[data-pdf-page-input]', '1'))
+  await js(win, submitEnterExpr('[data-pdf-page-input]'))
+  await waitFor(
+    win,
+    `document.querySelector('[data-pdf-page-input]')?.value === '1'`,
+    12000,
+    'restart outline page one'
+  )
+  await waitFor(
+    win,
+    `document.querySelector('.pdf-single .pdf-page-shell[data-page="0"]')?.dataset.state === 'ready'`,
+    30000,
+    'restart outline page one rendered'
+  )
+  await waitFor(
+    win,
+    `window.api.conversations.get(${JSON.stringify(conv.id)}).then(c=>c.pdfPage===0)`,
+    5000,
+    'page one progress saved'
+  )
+  await js(win, `document.querySelector('[data-pdf-outline]').click()`)
+  await waitFor(win, `!!document.querySelector('[data-pdf-panel]')`, 5000, 'restart outline panel')
+  await waitFor(win, `document.querySelectorAll('.outline-row').length >= 10`, 8000, 'restart outline rows')
+  const restartPick = await js(win, pickCollapsibleNonAncestorExpr)
+  check('restart outline branch picked', !!restartPick, JSON.stringify(restartPick))
+  await sleep(200)
+  const restartCount = await js(win, `document.querySelectorAll('.outline-row').length`)
+  check('restart outline branch collapsed', restartCount < expandedBefore, `${expandedBefore} -> ${restartCount}`)
+  await js(win, `document.querySelector('.pp-close').click()`)
+  await waitFor(win, `!document.querySelector('[data-pdf-panel]')`, 5000, 'restart outline closed')
+
   await js(win, `window.api.settings.update({ theme: 'dark' })`)
   await win.webContents.reload()
   await waitFor(win, '!!document.querySelector(".composer-input")', 20000, 'dark reload')
@@ -484,6 +621,28 @@ async function main(win) {
     30000,
     'dark page rendered'
   )
+  await js(win, `document.querySelector('[data-pdf-outline]').click()`)
+  await waitFor(win, `!!document.querySelector('[data-pdf-panel]')`, 5000, 'dark outline panel')
+  await waitFor(
+    win,
+    `document.querySelectorAll('.outline-row').length === ${restartCount}`,
+    8000,
+    'dark outline persisted rows'
+  )
+  const restartState = await js(
+    win,
+    `(()=>{const row=[...document.querySelectorAll('.outline-row')].find(r=>r.dataset.outlineId===${JSON.stringify(restartPick?.id)}); return {exists:!!row, expanded:row?.querySelector('button.outline-toggle')?.getAttribute('aria-expanded')||'', count:document.querySelectorAll('.outline-row').length, stored:localStorage.getItem(${JSON.stringify('jingyu.outline.v1:pdf:' + book.id)})||''}})()`
+  )
+  check(
+    'outline collapse persists across app reload',
+    restartState.exists &&
+      restartState.expanded === 'false' &&
+      restartState.count === restartCount &&
+      restartState.stored.includes(restartPick?.id),
+    JSON.stringify(restartState)
+  )
+  await js(win, `document.querySelector('.pp-close').click()`)
+  await waitFor(win, `!document.querySelector('[data-pdf-panel]')`, 5000, 'dark outline closed')
   await sleep(300)
   await shot(win, 'pdf-dark')
 

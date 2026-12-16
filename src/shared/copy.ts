@@ -186,6 +186,15 @@ export const COPY = {
     outlineLevel: '展开/折叠子目录',
     panelClose: '关闭面板'
   },
+  outline: {
+    label: '目录',
+    empty: '暂无目录',
+    searchPlaceholder: '搜索目录',
+    searchClear: '清空搜索',
+    searchEmpty: '没有匹配的目录项',
+    toggle: '展开/折叠子目录',
+    select: '跳转到该目录项'
+  },
   reflow: {
     modeOriginal: '原版',
     modeReflow: '重排',
