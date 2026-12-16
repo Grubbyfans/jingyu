@@ -109,6 +109,9 @@ export function registerIpc(): void {
   ipcMain.handle('reflow:resume', (_e, bookId: string) => reflow.resume(bookId))
   ipcMain.handle('reflow:cancel', (_e, bookId: string) => reflow.cancel(bookId))
   ipcMain.handle('reflow:retry', (_e, bookId: string) => reflow.retry(bookId))
+  ipcMain.handle('reflow:retryPages', (_e, bookId: string, pages?: number[]) =>
+    reflow.retryPages(bookId, pages)
+  )
   ipcMain.handle('reflow:regenerate', (_e, bookId: string, options: ReflowStartOptions) =>
     reflow.regenerate(bookId, options)
   )

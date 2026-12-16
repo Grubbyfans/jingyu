@@ -10,6 +10,13 @@ import {
   recoverChapters
 } from '../src/main/reflow/structure'
 import { normalizeReflowText } from '../src/main/reflow/text'
+import {
+  collectRangePages,
+  normalizeRetryPages,
+  remainingRetryPages,
+  resolveRetryTargets,
+  shouldPublishRetry
+} from '../src/main/reflow/localRetry'
 import { writeArtifact } from '../src/main/reflow/artifact'
 import type { ReflowBlock, ReflowPageRecord } from '../src/shared/types'
 
@@ -261,6 +268,92 @@ function testReflowStructure() {
     'reflow never silently drops empty page',
     empty.chapters.some((c) => c.blocks.some((b) => b.type === 'missing' && b.page === 9)),
     ''
+  )
+}
+
+function testReflowLocalRetry() {
+  console.log('REFLOW LOCAL RETRY')
+  check('normalize retry pages dedupes and sorts', JSON.stringify(normalizeRetryPages([3, 1, 3], 0, 4)) === '[1,3]')
+  check('normalize empty selection returns null', normalizeRetryPages([], 0, 4) === null)
+  check('normalize absent selection returns null', normalizeRetryPages(undefined, 0, 4) === null)
+  let outOfRange = false
+  try {
+    normalizeRetryPages([5], 0, 4)
+  } catch {
+    outOfRange = true
+  }
+  check('normalize rejects out-of-range page', outOfRange)
+
+  const failedPage = (page: number): ReflowPageRecord =>
+    makePage(page, [], { source: 'failed', error: `第${page + 1}页失败` })
+  const initial = [
+    makePage(0, ['开场内容第一页正文。']),
+    failedPage(1),
+    makePage(2, ['第二页之后的正文内容。']),
+    failedPage(3),
+    makePage(4, ['结尾正文内容。'])
+  ]
+  const targets = resolveRetryTargets(initial, 0, 4)
+  check('resolve auto selects failed pages', JSON.stringify(targets) === '[1,3]', JSON.stringify(targets))
+  const requested = resolveRetryTargets(initial, 0, 4, [2, 1])
+  check('resolve honors explicit pages', JSON.stringify(requested) === '[1,2]', JSON.stringify(requested))
+  let noFailed = false
+  try {
+    resolveRetryTargets(initial.filter((page) => page.page !== 1 && page.page !== 3), 0, 4)
+  } catch {
+    noFailed = true
+  }
+  check('resolve rejects when no failed pages', noFailed)
+
+  const ordered = collectRangePages([initial[2], initial[0], initial[4], initial[1], initial[3]], 0, 4)
+  check('collect range pages sorts by page', ordered.map((page) => page.page).join(',') === '0,1,2,3,4')
+  let missingPageError = false
+  try {
+    collectRangePages(initial.filter((page) => page.page !== 2), 0, 4)
+  } catch {
+    missingPageError = true
+  }
+  check('collect range pages rejects incomplete range', missingPageError)
+
+  check(
+    'remaining retry pages resumes after processed count',
+    JSON.stringify(remainingRetryPages([1, 3, 6], 1)) === '[3,6]',
+    JSON.stringify(remainingRetryPages([1, 3, 6], 1))
+  )
+  check('remaining retry pages clamps processed', remainingRetryPages([1, 3], 9).length === 0)
+  check('publish only when every target succeeds', shouldPublishRetry([1], 0) && !shouldPublishRetry([1], 1) && !shouldPublishRetry([], 0))
+
+  const replaced = initial.map((page) =>
+    page.page === 1 ? makePage(1, ['第一页恢复后的正文内容。']) : page
+  )
+  const { chapters } = recoverChapters(collectRangePages(replaced, 0, 4))
+  const blocks = chapters.flatMap((chapter) => chapter.blocks)
+  const textOrder = blocks.map((block) => block.text ?? '').join('|')
+  const openIndex = textOrder.indexOf('开场内容第一页正文。')
+  const restoredIndex = textOrder.indexOf('第一页恢复后的正文内容。')
+  const secondIndex = textOrder.indexOf('第二页之后的正文内容。')
+  const tailIndex = textOrder.indexOf('结尾正文内容。')
+  check(
+    'restored page appears between neighbors',
+    openIndex >= 0 && openIndex < restoredIndex && restoredIndex < secondIndex && secondIndex < tailIndex,
+    textOrder
+  )
+  check(
+    'restored page removes its missing block',
+    !blocks.some((block) => block.type === 'missing' && block.page === 1),
+    JSON.stringify(blocks.filter((block) => block.type === 'missing'))
+  )
+  check(
+    'non-target failed page remains missing',
+    blocks.some((block) => block.type === 'missing' && block.page === 3),
+    JSON.stringify(blocks.filter((block) => block.type === 'missing'))
+  )
+  check(
+    'non-target pages keep original text',
+    blocks.some((block) => (block.text ?? '').includes('开场内容第一页正文。')) &&
+      blocks.some((block) => (block.text ?? '').includes('第二页之后的正文内容。')) &&
+      blocks.some((block) => (block.text ?? '').includes('结尾正文内容。')),
+    textOrder
   )
 }
 
@@ -682,6 +775,7 @@ async function main() {
 
   testMobiSamples()
   testReflowStructure()
+  testReflowLocalRetry()
   await testReflowLayoutFixes()
 
   console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`)

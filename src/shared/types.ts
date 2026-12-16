@@ -234,6 +234,8 @@ export interface ReflowJob {
   lowConfPages: number
   error: string | null
   version: string | null
+  /** 局部重试时的目标页集合（从 0 开始，升序去重）；null 表示按范围完整处理 */
+  targetPages: number[] | null
   createdAt: number
   updatedAt: number
 }
@@ -602,6 +604,7 @@ export interface JingyuApi {
     resume(bookId: string): Promise<ReflowJob | null>
     cancel(bookId: string): Promise<ReflowJob | null>
     retry(bookId: string): Promise<ReflowJob | null>
+    retryPages(bookId: string, pages?: number[]): Promise<ReflowJob | null>
     regenerate(bookId: string, options: ReflowStartOptions): Promise<ReflowJob>
     job(bookId: string): Promise<ReflowJob | null>
     chapters(bookId: string): Promise<ReflowChapterMeta[]>

@@ -98,6 +98,9 @@ function backToReading(): void {
             </div>
             <div class="job-bar"><span :style="{ width: `${percent}%` }" /></div>
           </div>
+          <div v-if="job.targetPages && job.targetPages.length > 0" class="job-targets">
+            {{ COPY.reflow.jobLocalRetry(job.targetPages.length) }} · {{ COPY.reflow.jobLocalPages(job.targetPages) }}
+          </div>
           <div class="job-metrics">
             <span v-if="job.ocrPages > 0">{{ COPY.reflow.jobOcr(job.ocrPages) }}</span>
             <span v-if="job.failedPages > 0" class="warn">{{ COPY.reflow.jobFailedPages(job.failedPages) }}</span>
@@ -226,6 +229,13 @@ function backToReading(): void {
   height: 100%;
   background: var(--accent);
   transition: width 180ms linear;
+}
+.job-targets {
+  margin-top: 10px;
+  font-size: var(--text-2xs);
+  line-height: 1.6;
+  color: var(--text-secondary);
+  word-break: break-word;
 }
 .job-metrics {
   display: flex;

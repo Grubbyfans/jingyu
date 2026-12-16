@@ -1,5 +1,5 @@
 import { app, dialog, utilityProcess, BrowserWindow } from 'electron'
-import { existsSync, promises as fs, statSync } from 'fs'
+import { existsSync, mkdirSync, promises as fs, readFileSync, statSync, writeFileSync } from 'fs'
 import { basename, join } from 'path'
 import type {
   Book,
@@ -36,6 +36,12 @@ import * as reflowRepo from '../database/reflowRepo'
 import type { ReflowArtifact } from '../database/reflowRepo'
 import { recoverChapters, chapterOffsetToAnchor, pageToChapterOffset } from './structure'
 import type { OutlineAnchor } from './structure'
+import {
+  collectRangePages,
+  remainingRetryPages,
+  resolveRetryTargets,
+  shouldPublishRetry
+} from './localRetry'
 import { normalizeReflowText } from './text'
 import type { ArtifactChapter } from './artifact'
 import { moveDir, newVersion, removeDir, writeArtifact } from './artifact'
@@ -602,6 +608,44 @@ function tempDir(bookId: string, version: string): string {
   return join(bookDir(bookId), `.tmp-${version}`)
 }
 
+function jobMetaDir(bookId: string): string {
+  return join(bookDir(bookId), '.jobs')
+}
+
+function jobMetaPath(bookId: string, jobId: string): string {
+  return join(jobMetaDir(bookId), `${sanitizeId(jobId)}.json`)
+}
+
+function sanitizeId(value: string): string {
+  return value.replace(/[^0-9A-Za-z_-]/g, '')
+}
+
+function persistJobTargets(bookId: string, jobId: string, targetPages: number[]): void {
+  mkdirSync(jobMetaDir(bookId), { recursive: true })
+  writeFileSync(jobMetaPath(bookId, jobId), JSON.stringify({ targetPages }))
+}
+
+function loadJobTargets(bookId: string, jobId: string): number[] | null {
+  try {
+    const raw = readFileSync(jobMetaPath(bookId, jobId), 'utf8')
+    const parsed = JSON.parse(raw) as { targetPages?: unknown }
+    if (!Array.isArray(parsed.targetPages)) return null
+    const pages = parsed.targetPages
+      .map((value) => Number(value))
+      .filter((value) => Number.isInteger(value))
+    if (pages.length === 0) return null
+    return [...new Set(pages)].sort((a, b) => a - b)
+  } catch {
+    return null
+  }
+}
+
+function hydrateJob(job: ReflowJob | null): ReflowJob | null {
+  if (!job) return null
+  const targetPages = loadJobTargets(job.bookId, job.id)
+  return targetPages ? { ...job, targetPages } : job
+}
+
 function firstExisting(candidates: string[]): string {
   for (const candidate of candidates) {
     if (existsSync(candidate)) return candidate
@@ -693,7 +737,7 @@ function buildStatus(bookId: string): ReflowStatus {
   const book = repo.getBook(bookId)
   if (!book) throw new Error('书籍不存在')
   const artifact = reflowRepo.getActiveArtifact(bookId)
-  const job = reflowRepo.getLatestJob(bookId)
+  const job = hydrateJob(reflowRepo.getLatestJob(bookId))
   const stats = reflowRepo.pageStats(bookId)
   const stale = artifact ? isStale(artifact, book) : false
   const stat = sourceStat(book)
@@ -835,7 +879,7 @@ async function freeDisk(): Promise<number> {
 }
 
 function activeJobForBook(bookId: string): ReflowJob | null {
-  const job = reflowRepo.getLatestJob(bookId)
+  const job = hydrateJob(reflowRepo.getLatestJob(bookId))
   if (!job) return null
   if (job.status === 'queued' || job.status === 'running' || job.status === 'paused') return job
   return null
@@ -863,6 +907,7 @@ export function start(bookId: string, options: ReflowStartOptions): ReflowJob {
     lowConfPages: 0,
     error: null,
     version: null,
+    targetPages: null,
     createdAt: Date.now(),
     updatedAt: Date.now()
   }
@@ -870,7 +915,7 @@ export function start(bookId: string, options: ReflowStartOptions): ReflowJob {
   queue.push({ bookId, options })
   emitStatus(bookId)
   void pumpQueue()
-  return reflowRepo.getJob(job.id) ?? job
+  return hydrateJob(reflowRepo.getJob(job.id)) ?? job
 }
 
 async function pumpQueue(): Promise<void> {
@@ -912,6 +957,17 @@ async function copyExistingImages(bookId: string, target: string): Promise<void>
   }
 }
 
+async function clearTargetPageImages(target: string, pages: number[]): Promise<void> {
+  if (pages.length === 0) return
+  const imagesDir = join(target, 'images')
+  const prefixes = pages.map((page) => `${page + 1}-`)
+  const entries = await fs.readdir(imagesDir).catch(() => [] as string[])
+  for (const entry of entries) {
+    if (!prefixes.some((prefix) => entry.startsWith(prefix))) continue
+    await fs.rm(join(imagesDir, entry), { force: true }).catch(() => undefined)
+  }
+}
+
 async function runJob(
   bookId: string,
   jobId: string,
@@ -919,14 +975,17 @@ async function runJob(
   resume: boolean
 ): Promise<void> {
   const book = pdfBook(bookId)
-  let job = reflowRepo.getJob(jobId)
+  let job = hydrateJob(reflowRepo.getJob(jobId))
   if (!job) throw new Error('任务不存在')
+  const localTargets = job.targetPages && job.targetPages.length > 0 ? job.targetPages : null
+  const remainingTargets = localTargets ? remainingRetryPages(localTargets, job.processed) : []
 
   const version = job.version || newVersion()
   const dir = tempDir(bookId, version)
   if (!resume || !existsSync(dir)) {
     await fs.mkdir(dir, { recursive: true })
     await copyExistingImages(bookId, dir)
+    if (remainingTargets.length > 0) await clearTargetPageImages(dir, remainingTargets)
   } else {
     await fs.mkdir(join(dir, 'images'), { recursive: true })
   }
@@ -1109,6 +1168,106 @@ async function runJob(
     reflowRepo.savePage(bookId, preserved)
     return preserved
   }
+  const retryFailures: { page: number; error: string }[] = []
+  const advanceCursor = (page: number): void => {
+    if (!localTargets) {
+      job.cursor = page + 1
+      return
+    }
+    const index = localTargets.indexOf(page)
+    job.cursor = index >= 0 && index + 1 < localTargets.length ? localTargets[index + 1] : job.rangeEnd + 1
+  }
+  const recordOutcome = (
+    page: number,
+    record: ReflowPageRecord,
+    rawRecord: ReflowPageRecord
+  ): void => {
+    job.processed++
+    advanceCursor(page)
+    if (record.source === 'ocr') job.ocrPages++
+    if (rawRecord.source === 'failed') {
+      job.failedPages++
+      consecutiveFailures++
+      if (localTargets) {
+        retryFailures.push({ page, error: rawRecord.error || '页面处理失败' })
+      }
+    } else {
+      consecutiveFailures = 0
+    }
+    if (record.lowConfidence) job.lowConfPages++
+  }
+  const processPage = async (page: number, allowReuse: boolean): Promise<void> => {
+    job.cursor = page
+    const existingPage = reflowRepo.getPage(bookId, page)
+    const plan = reflowRepo.getPlan(bookId, page)
+    const canReuse =
+      allowReuse &&
+      !runner.forceOcr &&
+      !!existingPage &&
+      existingPage.source !== 'failed' &&
+      !!existingPage.engine &&
+      reusableEngines.has(existingPage.engine) &&
+      (existingPage.images ?? []).every((image) => existsSync(join(dir, 'images', image.file)))
+
+    if (canReuse && existingPage) {
+      job.processed++
+      advanceCursor(page)
+      job.ocrPages += existingPage.source === 'ocr' ? 1 : 0
+      job.lowConfPages += existingPage.lowConfidence ? 1 : 0
+      reflowRepo.updateJob(job)
+      emitStatus(bookId)
+      return
+    }
+
+    const active = await ensureWorker()
+    try {
+      const rawRecord = await extractRecord(active, page, plan?.needsOcr ?? false)
+      const record = commitRecord(page, rawRecord, existingPage)
+      recordOutcome(page, record, rawRecord)
+      reflowRepo.updateJob(job)
+      emitStatus(bookId)
+      pagesSinceRestart++
+      if (pagesSinceRestart >= REFLOW_WORKER_RESTART_PAGES) {
+        pagesSinceRestart = 0
+        await clientRef.current?.stop()
+        clientRef.current = null
+        worker = null
+      }
+      if (ocrPagesSinceRestart >= REFLOW_WORKER_RESTART_PAGES) {
+        ocrPagesSinceRestart = 0
+        await ocrRef.current?.stop()
+        ocrRef.current = null
+      }
+      if (consecutiveFailures >= REFLOW_MAX_CONSECUTIVE_FAILURES) {
+        throw new Error('连续多页处理失败，任务已停止')
+      }
+    } catch (pageError) {
+      if ((pageError as Error).message === '连续多页处理失败，任务已停止') throw pageError
+      // PDF 进程级失败：重启后重试当前页；仍失败则结束任务
+      await clientRef.current?.stop()
+      clientRef.current = null
+      worker = null
+      if (pagesSinceRestart === 0 && consecutiveFailures > 0) throw pageError
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      try {
+        const retry = await ensureWorker()
+        const rawRecord = await extractRecord(retry, page, plan?.needsOcr ?? false)
+        const record = commitRecord(page, rawRecord, existingPage)
+        recordOutcome(page, record, rawRecord)
+        reflowRepo.updateJob(job)
+        emitStatus(bookId)
+      } catch {
+        const failureRecord = failedRecord(page, (pageError as Error).message)
+        commitRecord(page, failureRecord, existingPage)
+        recordOutcome(page, failureRecord, failureRecord)
+        reflowRepo.updateJob(job)
+        emitStatus(bookId)
+        if (consecutiveFailures >= REFLOW_MAX_CONSECUTIVE_FAILURES) {
+          throw new Error('连续多页处理失败，任务已停止')
+        }
+      }
+    }
+  }
   try {
     try {
       const client = await ensureWorker()
@@ -1116,109 +1275,15 @@ async function runJob(
     } catch {
       outline = []
     }
-    while (job.cursor <= job.rangeEnd) {
-      if (runner.canceled || runner.paused) break
-      const page = job.cursor
-      const existingPage = reflowRepo.getPage(bookId, page)
-      const plan = reflowRepo.getPlan(bookId, page)
-      const canReuse =
-        !runner.forceOcr &&
-        existingPage &&
-        existingPage.source !== 'failed' &&
-        !!existingPage.engine &&
-        reusableEngines.has(existingPage.engine) &&
-        (existingPage.images ?? []).every((image) => existsSync(join(dir, 'images', image.file)))
-
-      if (canReuse && existingPage) {
-        job.processed++
-        job.cursor = page + 1
-        job.ocrPages += existingPage.source === 'ocr' ? 1 : 0
-        job.lowConfPages += existingPage.lowConfidence ? 1 : 0
-        reflowRepo.updateJob(job)
-        emitStatus(bookId)
-        continue
+    if (localTargets) {
+      for (const page of remainingTargets) {
+        if (runner.canceled || runner.paused) break
+        await processPage(page, false)
       }
-
-      const active = await ensureWorker()
-      try {
-        const rawRecord = await extractRecord(active, page, plan?.needsOcr ?? false)
-        const record = commitRecord(page, rawRecord, existingPage)
-        job.processed++
-        job.cursor = page + 1
-        if (record.source === 'ocr') job.ocrPages++
-        if (rawRecord.source === 'failed') {
-          job.failedPages++
-          consecutiveFailures++
-        } else {
-          consecutiveFailures = 0
-        }
-        if (record.lowConfidence) job.lowConfPages++
-        reflowRepo.updateJob(job)
-        emitStatus(bookId)
-        pagesSinceRestart++
-        if (pagesSinceRestart >= REFLOW_WORKER_RESTART_PAGES) {
-          pagesSinceRestart = 0
-          await clientRef.current?.stop()
-          clientRef.current = null
-          worker = null
-        }
-        if (ocrPagesSinceRestart >= REFLOW_WORKER_RESTART_PAGES) {
-          ocrPagesSinceRestart = 0
-          await ocrRef.current?.stop()
-          ocrRef.current = null
-        }
-        if (consecutiveFailures >= REFLOW_MAX_CONSECUTIVE_FAILURES) {
-          throw new Error('连续多页处理失败，任务已停止')
-        }
-      } catch (pageError) {
-        if ((pageError as Error).message === '连续多页处理失败，任务已停止') throw pageError
-        // PDF 进程级失败：重启后重试当前页；仍失败则结束任务
-        await clientRef.current?.stop()
-        clientRef.current = null
-        worker = null
-        if (pagesSinceRestart === 0 && consecutiveFailures > 0) throw pageError
-        await new Promise((resolve) => setTimeout(resolve, 500))
-        try {
-          const retry = await ensureWorker()
-          const rawRecord = await extractRecord(retry, page, plan?.needsOcr ?? false)
-          const record = commitRecord(page, rawRecord, existingPage)
-          job.processed++
-          job.cursor = page + 1
-          if (rawRecord.source === 'failed') {
-            job.failedPages++
-            consecutiveFailures++
-          } else {
-            consecutiveFailures = 0
-          }
-          if (record.lowConfidence) job.lowConfPages++
-          reflowRepo.updateJob(job)
-          emitStatus(bookId)
-        } catch {
-          commitRecord(
-            page,
-            {
-              page,
-              source: 'failed',
-              text: '',
-              lines: [],
-              images: [],
-              confidence: null,
-              lowConfidence: false,
-              error: (pageError as Error).message,
-              engine: 'failed'
-            },
-            existingPage
-          )
-          job.processed++
-          job.cursor = page + 1
-          job.failedPages++
-          consecutiveFailures++
-          reflowRepo.updateJob(job)
-          emitStatus(bookId)
-          if (consecutiveFailures >= REFLOW_MAX_CONSECUTIVE_FAILURES) {
-            throw new Error('连续多页处理失败，任务已停止')
-          }
-        }
+    } else {
+      while (job.cursor <= job.rangeEnd) {
+        if (runner.canceled || runner.paused) break
+        await processPage(job.cursor, true)
       }
     }
 
@@ -1239,6 +1304,15 @@ async function runJob(
 
     // 全部页处理完成：若没有任何成功页面，保留上一有效版本，不生成残缺产物
     const failedPages = job.failedPages
+    if (localTargets && !shouldPublishRetry(localTargets, failedPages)) {
+      job.status = failedPages >= job.total ? 'failed' : 'partial'
+      job.error = retryFailures[0]?.error || '目标页重新处理失败'
+      reflowRepo.updateJob(job)
+      await removeDir(dir)
+      activeJobId = null
+      emitStatus(bookId)
+      return
+    }
     const anySuccess = job.processed - failedPages > 0
     if (!anySuccess) {
       job.status = 'failed'
@@ -1276,8 +1350,9 @@ async function rebuildArtifact(
   dir: string,
   outline: OutlineAnchor[] = []
 ): Promise<void> {
-  const pages = reflowRepo.listPages(book.id, job.rangeStart, job.rangeEnd)
-  if (pages.length === 0) throw new Error('没有可用的页面数据')
+  const rawPages = reflowRepo.listPages(book.id, job.rangeStart, job.rangeEnd)
+  if (rawPages.length === 0) throw new Error('没有可用的页面数据')
+  const pages = collectRangePages(rawPages, job.rangeStart, job.rangeEnd)
   const { chapters, stats } = recoverChapters(pages, outline)
   if (chapters.length === 0) throw new Error('未能恢复任何正文内容')
 
@@ -1390,7 +1465,7 @@ export function pause(bookId: string): ReflowJob | null {
     reflowRepo.updateJob(job)
     emitStatus(bookId)
   }
-  return reflowRepo.getJob(job.id)
+  return hydrateJob(reflowRepo.getJob(job.id))
 }
 
 export function resume(bookId: string): ReflowJob | null {
@@ -1403,7 +1478,7 @@ export function resume(bookId: string): ReflowJob | null {
     queue.push({ bookId, options: { range: { kind: 'range', startPage: job.rangeStart, endPage: job.rangeEnd } } })
     emitStatus(bookId)
     void pumpQueue()
-    return reflowRepo.getJob(job.id)
+    return hydrateJob(reflowRepo.getJob(job.id))
   }
   return job
 }
@@ -1422,7 +1497,7 @@ export function cancel(bookId: string): ReflowJob | null {
     void removeDir(tempDir(bookId, job.version || '')).catch(() => undefined)
     emitStatus(bookId)
   }
-  return reflowRepo.getJob(job.id)
+  return hydrateJob(reflowRepo.getJob(job.id))
 }
 
 export function retry(bookId: string): ReflowJob | null {
@@ -1440,6 +1515,40 @@ export function retry(bookId: string): ReflowJob | null {
 
 export function regenerate(bookId: string, options: ReflowStartOptions): ReflowJob {
   return start(bookId, options)
+}
+
+export function retryPages(bookId: string, pages?: number[]): ReflowJob | null {
+  const artifact = activeArtifact(bookId)
+  if (activeJobForBook(bookId)) throw new Error('这本书已经有正在进行的重排任务')
+  const records = reflowRepo.listPages(bookId, artifact.rangeStart, artifact.rangeEnd)
+  const targets = resolveRetryTargets(records, artifact.rangeStart, artifact.rangeEnd, pages)
+  const job: ReflowJob = {
+    id: `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+    bookId,
+    status: 'queued',
+    rangeStart: artifact.rangeStart,
+    rangeEnd: artifact.rangeEnd,
+    cursor: targets[0],
+    total: targets.length,
+    processed: 0,
+    ocrPages: 0,
+    failedPages: 0,
+    lowConfPages: 0,
+    error: null,
+    version: null,
+    targetPages: targets,
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  }
+  persistJobTargets(bookId, job.id, targets)
+  reflowRepo.createJob(job)
+  queue.push({
+    bookId,
+    options: { range: { kind: 'range', startPage: artifact.rangeStart, endPage: artifact.rangeEnd } }
+  })
+  emitStatus(bookId)
+  void pumpQueue()
+  return hydrateJob(reflowRepo.getJob(job.id)) ?? job
 }
 
 export function getJob(bookId: string): ReflowJob | null {
@@ -1706,6 +1815,7 @@ export async function cleanupOcr(bookId: string): Promise<ReflowStatus> {
   }
   reflowRepo.clearPages(bookId)
   reflowRepo.deleteJobs(bookId)
+  await removeDir(jobMetaDir(bookId))
   emitStatus(bookId)
   return buildStatus(bookId)
 }

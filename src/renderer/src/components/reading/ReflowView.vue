@@ -14,6 +14,7 @@ import type {
   ReflowBlock,
   ReflowChapterContent,
   ReflowChapterMeta,
+  ReflowJob,
   ReflowSearchHit,
   ThemeMode
 } from '@shared/types'
@@ -46,6 +47,26 @@ const images = reactive<Record<string, string>>({})
 const imageErrors = reactive<Record<string, boolean>>({})
 const pendingImages = new Set<string>()
 const dialogMode = ref<'regenerate' | 'reocr' | null>(null)
+const retryActivePage = ref<number | null>(null)
+const retryErrors = reactive<Record<number, string>>({})
+
+interface RetryAnchor {
+  chapterIndex: number
+  charOffset: number
+  title: string
+  text: string
+  page: number
+  offset: number
+}
+
+interface PendingRetry {
+  jobId: string
+  page: number
+  anchor: RetryAnchor
+  settled: boolean
+}
+
+let pendingRetry: PendingRetry | null = null
 
 interface Unit {
   el: HTMLElement
@@ -526,6 +547,170 @@ async function switchToOriginal(): Promise<void> {
   await reading.switchMode('original', anchor)
 }
 
+function captureRetryAnchor(): RetryAnchor | null {
+  const anchor = currentAnchor()
+  if (!anchor) return null
+  const meta = metas.value.find((item) => item.index === anchor.chapterIndex)
+  const unit = currentUnit.value
+  const text = unit && unit.text !== COPY.reflow.missingTitle ? unit.text : ''
+  return {
+    chapterIndex: anchor.chapterIndex,
+    charOffset: anchor.charOffset,
+    title: meta?.title ?? '',
+    text,
+    page: anchor.page,
+    offset: anchor.offset
+  }
+}
+
+function resetImageState(): void {
+  for (const key of Object.keys(images)) delete images[key]
+  for (const key of Object.keys(imageErrors)) delete imageErrors[key]
+  pendingImages.clear()
+}
+
+function resolveRetryChapter(anchor: RetryAnchor): { index: number; matchedTitle: boolean } {
+  const list = metas.value
+  if (list.length === 0) return { index: anchor.chapterIndex, matchedTitle: false }
+  if (anchor.title) {
+    const byTitle = list.find((item) => item.title === anchor.title)
+    if (byTitle) return { index: byTitle.index, matchedTitle: true }
+  }
+  const containing = list.filter(
+    (item) => item.startPage <= anchor.page && item.endPage >= anchor.page
+  )
+  if (containing.length > 0) {
+    const nearest = containing.reduce((best, item) => {
+      const distance = Math.abs(item.startPage - anchor.page)
+      const bestDistance = Math.abs(best.startPage - anchor.page)
+      return distance < bestDistance ? item : best
+    })
+    return { index: nearest.index, matchedTitle: false }
+  }
+  const nearest = list.reduce((best, item) => {
+    const distance = Math.abs(item.startPage - anchor.page)
+    const bestDistance = Math.abs(best.startPage - anchor.page)
+    return distance < bestDistance ? item : best
+  })
+  return { index: nearest.index, matchedTitle: false }
+}
+
+async function reloadAfterRetry(pending: PendingRetry): Promise<void> {
+  if (!bookId.value) return
+  const targetBookId = bookId.value
+  reflow.invalidateContent(targetBookId)
+  resetImageState()
+  try {
+    metas.value = await reflow.loadChapters(targetBookId)
+    const resolved = resolveRetryChapter(pending.anchor)
+    const chapter = await loadChapter(resolved.index)
+    if (!chapter) throw new Error(COPY.reflow.noArtifact)
+    chapters.value = [chapter]
+    await nextTick()
+    hydrateImages()
+    measure()
+
+    const normalized = pending.anchor.text.replace(/\s+/g, '').slice(0, 24)
+    let matchedUnit: Unit | null = null
+    if (
+      resolved.matchedTitle &&
+      pending.anchor.chapterIndex === chapter.index &&
+      normalized.length >= 4
+    ) {
+      matchedUnit =
+        positions.find(
+          (unit) =>
+            unit.chapterIndex === chapter.index &&
+            unit.text !== COPY.reflow.missingTitle &&
+            unit.text.replace(/\s+/g, '').includes(normalized)
+        ) ?? null
+    }
+    let adjusted = !resolved.matchedTitle
+    if (matchedUnit) {
+      const el = scroller.value
+      if (el) el.scrollTop = Math.max(0, matchedUnit.el.offsetTop - 16)
+      currentUnit.value = matchedUnit
+    } else {
+      const exact =
+        pending.anchor.chapterIndex === chapter.index &&
+        positions.some(
+          (unit) =>
+            unit.chapterIndex === chapter.index &&
+            unit.charOffset === pending.anchor.charOffset
+        )
+      if (!exact) adjusted = true
+      scrollToTarget(
+        resolved.matchedTitle ? pending.anchor.chapterIndex : chapter.index,
+        resolved.matchedTitle ? pending.anchor.charOffset : 0
+      )
+    }
+    initialDone = true
+    scheduleSave()
+    ui.toast(
+      adjusted
+        ? COPY.reflow.retrySuccessAdjusted(pending.page)
+        : COPY.reflow.retrySuccess(pending.page),
+      'success',
+      4200
+    )
+  } catch (err) {
+    ui.toast((err as Error).message, 'error', 5200)
+  }
+}
+
+async function finishRetry(job: ReflowJob): Promise<void> {
+  if (!pendingRetry || pendingRetry.settled || job.id !== pendingRetry.jobId) return
+  pendingRetry.settled = true
+  const pending = pendingRetry
+  pendingRetry = null
+  retryActivePage.value = null
+  if (job.status === 'completed') {
+    await reloadAfterRetry(pending)
+    return
+  }
+  if (job.status === 'canceled') {
+    ui.toast(COPY.reflow.retryCanceled)
+    return
+  }
+  const message = job.error || COPY.reflow.retryFailed
+  retryErrors[pending.page] = message
+  ui.toast(COPY.reflow.retryStillFailed(pending.page), 'error', 5200)
+}
+
+async function retryPage(page: number): Promise<void> {
+  const currentBook = bookId.value
+  if (!currentBook || retryActivePage.value !== null) return
+  const anchor = captureRetryAnchor()
+  if (!anchor) return
+  delete retryErrors[page]
+  retryActivePage.value = page
+  try {
+    const job = await reflow.retryPages(currentBook, [page])
+    if (!job) {
+      retryActivePage.value = null
+      return
+    }
+    pendingRetry = { jobId: job.id, page, anchor, settled: false }
+    const latest = await reflow.refreshStatus(currentBook)
+    const latestJob = latest.job
+    if (
+      latestJob &&
+      latestJob.id === job.id &&
+      latestJob.status !== 'queued' &&
+      latestJob.status !== 'running' &&
+      latestJob.status !== 'paused'
+    ) {
+      await finishRetry(latestJob)
+    }
+  } catch (err) {
+    pendingRetry = null
+    retryActivePage.value = null
+    const message = (err as Error).message || COPY.reflow.retryFailed
+    retryErrors[page] = message
+    ui.toast(COPY.reflow.retryPageFailed(message), 'error', 5000)
+  }
+}
+
 function togglePanel(next: 'outline' | 'search' | 'bookmarks'): void {
   popover.value = null
   panel.value = panel.value === next ? null : next
@@ -771,6 +956,21 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 watch(
+  () => status.value?.job,
+  (job) => {
+    if (!job || !pendingRetry || job.id !== pendingRetry.jobId) return
+    if (job.status === 'queued' || job.status === 'running' || job.status === 'paused') return
+    void finishRetry(job)
+  }
+)
+
+watch(bookId, () => {
+  pendingRetry = null
+  retryActivePage.value = null
+  for (const key of Object.keys(retryErrors)) delete retryErrors[Number(key)]
+})
+
+watch(
   () => conversation.value?.reflowLowConfidence,
   (value) => {
     if (value !== undefined) lowConf.value = value
@@ -953,9 +1153,23 @@ window.addEventListener('resize', onResize)
                   <span>{{ COPY.reflow.missingTitle }} · {{ COPY.reflow.missingPage(block.page) }}</span>
                 </div>
                 <div class="rf-missing-body">{{ COPY.reflow.missingBody }}</div>
-                <button class="btn sm" @click="openOriginal(block, chapter.index, chapterOffset(chapter, index))">
-                  {{ COPY.reflow.viewOriginal }}
-                </button>
+                <div class="rf-missing-actions">
+                  <button class="btn sm" @click="openOriginal(block, chapter.index, chapterOffset(chapter, index))">
+                    {{ COPY.reflow.viewOriginal }}
+                  </button>
+                  <button
+                    class="btn sm"
+                    data-reflow-retry-page
+                    :data-page="block.page"
+                    :disabled="retryActivePage !== null"
+                    @click="retryPage(block.page)"
+                  >
+                    {{ retryActivePage === block.page ? COPY.reflow.retryingPage : COPY.reflow.retryThisPage }}
+                  </button>
+                </div>
+                <div v-if="retryErrors[block.page]" class="rf-missing-retry-error" data-reflow-retry-error>
+                  {{ COPY.reflow.retryPageFailed(retryErrors[block.page]) }}
+                </div>
               </div>
             </template>
           </section>
@@ -1392,6 +1606,18 @@ window.addEventListener('resize', onResize)
   font-size: var(--text-xs);
   line-height: 1.7;
   color: var(--text-secondary);
+}
+.rf-missing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.rf-missing-retry-error {
+  margin-top: 8px;
+  font-size: var(--text-2xs);
+  line-height: 1.6;
+  color: var(--danger);
+  word-break: break-word;
 }
 .rf-end {
   margin: 32px 0 12px;

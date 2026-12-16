@@ -93,6 +93,22 @@ export const useReflowStore = defineStore('reflow', () => {
     await refreshStatus(bookId)
   }
 
+  async function retryPages(bookId: string, pages?: number[]): Promise<ReflowJob | null> {
+    const job = await window.api.reflow.retryPages(bookId, pages)
+    await refreshStatus(bookId)
+    return job
+  }
+
+  function invalidateContent(bookId: string): void {
+    chapters.delete(bookId)
+    for (const key of Array.from(chapterCache.keys())) {
+      if (key.startsWith(`${bookId}:`)) chapterCache.delete(key)
+    }
+    for (const key of Array.from(imageCache.keys())) {
+      if (key.startsWith(`${bookId}:`)) imageCache.delete(key)
+    }
+  }
+
   async function loadChapters(bookId: string): Promise<ReflowChapterMeta[]> {
     const list = await window.api.reflow.chapters(bookId)
     chapters.set(bookId, list)
@@ -175,6 +191,8 @@ export const useReflowStore = defineStore('reflow', () => {
     resume,
     cancel,
     retry,
+    retryPages,
+    invalidateContent,
     loadChapters,
     loadChapter,
     loadImage,

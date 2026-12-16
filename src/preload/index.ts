@@ -96,6 +96,7 @@ const api: JingyuApi = {
     resume: (bookId) => ipcRenderer.invoke('reflow:resume', bookId),
     cancel: (bookId) => ipcRenderer.invoke('reflow:cancel', bookId),
     retry: (bookId) => ipcRenderer.invoke('reflow:retry', bookId),
+    retryPages: (bookId, pages) => ipcRenderer.invoke('reflow:retryPages', bookId, pages),
     regenerate: (bookId, options) => ipcRenderer.invoke('reflow:regenerate', bookId, options),
     job: (bookId) => ipcRenderer.invoke('reflow:job', bookId),
     chapters: (bookId) => ipcRenderer.invoke('reflow:chapters', bookId),

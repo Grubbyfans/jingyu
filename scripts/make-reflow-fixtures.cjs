@@ -709,4 +709,4 @@ if (require.main === module) {
   )
 }
 
-module.exports = { createFixtures, buildPdf, FIXTURE_VERSION }
+module.exports = { createFixtures, buildPdf, bitmapJpeg, FIXTURE_VERSION }

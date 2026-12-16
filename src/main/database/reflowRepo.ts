@@ -141,6 +141,7 @@ function mapJob(row: JobRow): ReflowJob {
     lowConfPages: row.low_conf_pages,
     error: row.error,
     version: row.version,
+    targetPages: null,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   }

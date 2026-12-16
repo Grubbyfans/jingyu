@@ -8,6 +8,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { writeReflowFallbackPdf } = require('./make-vector-pdf.cjs')
+const { buildPdf, bitmapJpeg } = require('./make-reflow-fixtures.cjs')
 
 const projectDir = path.join(__dirname, '..')
 const shotsDir = path.join(projectDir, 'docs', 'screenshots', 'v0.6-reflow')
@@ -16,6 +17,7 @@ const realPdfPath =
   process.env.E2E_PDF ||
   '/Users/zhou/book/毛泽东书信、言论选（苏联解密档案部分）_毛泽东_zhelper-search.pdf'
 const fixturePdfPath = path.join(os.tmpdir(), 'jingyu-e2e-reflow-fallback.pdf')
+const localTempFiles = []
 const sampleMode = (process.env.E2E_REFLOW_SAMPLE || 'auto').toLowerCase()
 
 function resolvePdf() {
@@ -46,6 +48,7 @@ function cleanup() {
   try {
     fs.rmSync(userData, { recursive: true, force: true })
     if (generatedPdf) fs.rmSync(fixturePdfPath, { force: true })
+    for (const file of localTempFiles) fs.rmSync(file, { force: true })
   } catch {
     /* ignore */
   }
@@ -120,6 +123,428 @@ async function waitJob(win, bookId, timeout = 420000) {
     await sleep(600)
   }
   throw new Error(`job timeout: ${JSON.stringify(last)}`)
+}
+
+async function collectActiveBlocks(win, bookId) {
+  const metas = await js(win, `window.api.reflow.chapters(${JSON.stringify(bookId)})`)
+  const blocks = []
+  for (const meta of metas) {
+    const chapter = await js(
+      win,
+      `window.api.reflow.chapter(${JSON.stringify(bookId)}, ${JSON.stringify(meta.index)})`
+    )
+    if (chapter?.blocks) blocks.push(...chapter.blocks)
+  }
+  return { metas, blocks }
+}
+
+function blockSignature(block) {
+  return {
+    type: block.type,
+    page: block.page,
+    text: block.text ?? '',
+    imageId: block.imageId ?? null
+  }
+}
+
+function createLocalRetryPdfPair() {
+  const imageBytes = bitmapJpeg()
+  const textLines = (startY, lines) =>
+    lines
+      .map((line, index) => `BT /F1 12 Tf 72 ${startY - index * 24} Td (${line}) Tj ET`)
+      .join('\n')
+  const page0Content = [
+    textLines(720, [
+      'Local retry opening page zero content.',
+      'This stable page must remain unchanged after retry.'
+    ]),
+    'q 180 0 0 120 72 500 cm /Im1 Do Q'
+  ].join('\n')
+  const fixedPage1 = [
+    textLines(720, [
+      'Recovered page one content now readable.',
+      'This paragraph returns to its original position.'
+    ]),
+    'q 180 0 0 120 72 500 cm /Im1 Do Q'
+  ].join('\n')
+  const brokenBase = 'not-a-valid-zlib-stream'
+  // 损坏页对象比普通页多出 /Filter /FlateDecode 共 21 字节，需从内容流补回
+  const brokenStreamTarget = fixedPage1.length - 21
+  const brokenPage1 =
+    brokenBase.length + 2 <= brokenStreamTarget
+      ? `${brokenBase}\n%${'x'.repeat(brokenStreamTarget - brokenBase.length - 2)}`
+      : brokenBase
+  if (brokenPage1.length + 21 !== fixedPage1.length) {
+    throw new Error('local retry fixture page 1 lengths differ')
+  }
+  const page2Content = textLines(720, [
+    'Stable page two paragraph remains in place.',
+    'Neighbor content must keep its exact wording.'
+  ])
+  const page3Broken = 'not-a-valid-zlib-stream'
+  const page4Content = textLines(720, [
+    'Stable page four closing paragraph.',
+    'The final page remains readable around the failure.'
+  ])
+  const build = (fixed) =>
+    buildPdf({
+      pages: [
+        {
+          content: page0Content,
+          images: [
+            { name: 'Im1', data: imageBytes, width: 240, height: 160, filter: 'DCTDecode' }
+          ]
+        },
+        {
+          ...(fixed
+            ? { content: fixedPage1 }
+            : { brokenContent: brokenPage1 }),
+          images: [
+            { name: 'Im1', data: imageBytes, width: 240, height: 160, filter: 'DCTDecode' }
+          ]
+        },
+        { content: page2Content },
+        { brokenContent: page3Broken },
+        { content: page4Content }
+      ]
+    })
+  return { broken: build(false), fixed: build(true) }
+}
+
+async function testLocalRetry(win) {
+  console.log('\nLOCAL RETRY E2E')
+  const pair = createLocalRetryPdfPair()
+  check(
+    'local retry fixture broken/fixed byte length equal',
+    pair.broken.length === pair.fixed.length,
+    `${pair.broken.length} vs ${pair.fixed.length}`
+  )
+  const brokenPath = path.join(os.tmpdir(), `jingyu-e2e-local-retry-${process.pid}-broken.pdf`)
+  const fixedPath = path.join(os.tmpdir(), `jingyu-e2e-local-retry-${process.pid}-fixed.pdf`)
+  fs.writeFileSync(brokenPath, pair.broken)
+  fs.writeFileSync(fixedPath, pair.fixed)
+  localTempFiles.push(brokenPath, fixedPath)
+
+  const imported = await js(win, `window.api.library.importPaths(${JSON.stringify([brokenPath])})`)
+  check('local retry pdf imported', imported.results.length === 1, JSON.stringify(imported.failures))
+  if (!imported.results.length) return
+  const localBook = imported.results[0].book
+  const localConv = await js(
+    win,
+    `window.api.conversations.create(${JSON.stringify(localBook.id)}, '局部重试测试会话')`
+  )
+  await js(
+    win,
+    `window.api.settings.update({ lastConversationId: ${JSON.stringify(localConv.id)}, theme: 'light' })`
+  )
+  await win.webContents.reload()
+  await waitFor(win, '!!document.querySelector("[data-pdf-start]")', 20000, 'local pdf start card')
+  await js(win, `document.querySelector('[data-pdf-start]').click()`)
+  await waitFor(win, '!!document.querySelector("[data-pdf-reader]")', 15000, 'local pdf reader')
+  await waitFor(win, '!!document.querySelector(".pdf-page-shell")', 20000, 'local pdf pages')
+
+  await js(
+    win,
+    `window.api.reflow.start(${JSON.stringify(localBook.id)}, {range:{kind:'range',startPage:0,endPage:4}})`
+  )
+  const firstDone = await waitJob(win, localBook.id, 180000)
+  const firstJob = firstDone.job
+  const version0 = firstDone.version
+  check(
+    'initial job partial with two failed pages',
+    firstJob?.status === 'partial' &&
+      firstJob?.failedPages === 2 &&
+      firstJob?.processed === 5 &&
+      firstJob?.total === 5 &&
+      firstJob?.targetPages === null,
+    JSON.stringify(firstJob)
+  )
+  check(
+    'first artifact published covering full range',
+    firstDone.hasArtifact === true && firstDone.pages === 5 && !!version0,
+    JSON.stringify({ version: version0, pages: firstDone.pages, stale: firstDone.stale })
+  )
+  if (!version0) return
+
+  const initial = await collectActiveBlocks(win, localBook.id)
+  const initialMissing = initial.blocks.filter((block) => block.type === 'missing')
+  check(
+    'initial missing blocks keep page order',
+    initialMissing.map((block) => block.page).join(',') === '1,3',
+    JSON.stringify(initialMissing.map((block) => block.page))
+  )
+
+  // 并发互斥：同一本书同时发起局部重试，仅一个任务被接受
+  const concurrent = await js(
+    win,
+    `Promise.allSettled([
+      window.api.reflow.retryPages(${JSON.stringify(localBook.id)}, [3]),
+      window.api.reflow.retryPages(${JSON.stringify(localBook.id)}, [3])
+    ]).then((items) => items.map((item) => item.status === 'fulfilled'
+      ? { ok: true, job: item.value }
+      : { ok: false, message: String(item.reason?.message || item.reason) }))`
+  )
+  check(
+    'local retry queue is mutually exclusive',
+    concurrent.filter((item) => item.ok).length === 1 &&
+      concurrent.filter((item) => !item.ok).length === 1,
+    JSON.stringify(concurrent.map((item) => (item.ok ? item.job?.id : item.message)).slice(0, 2))
+  )
+  const failedRetryDone = await waitFor(
+    win,
+    `(async()=>{const s=await window.api.reflow.status(${JSON.stringify(localBook.id)}); const j=s.job; return j && Array.isArray(j.targetPages) && j.targetPages.join(',') === '3' && j.processed === 1 && ['completed','partial','failed','canceled'].includes(j.status) ? s : null})()`,
+    120000,
+    'concurrent retry job finished'
+  )
+  check(
+    'still-broken page retry fails without publishing',
+    failedRetryDone.job.status === 'failed' &&
+      failedRetryDone.job.failedPages === 1 &&
+      failedRetryDone.job.total === 1 &&
+      failedRetryDone.job.rangeStart === 0 &&
+      failedRetryDone.job.rangeEnd === 4 &&
+      failedRetryDone.version === version0,
+    JSON.stringify(failedRetryDone.job)
+  )
+  check('failed retry keeps old active version', failedRetryDone.version === version0, failedRetryDone.version)
+
+  // 用同长度同 mtime 的修复副本替换隔离 userData 内的 PDF 副本
+  const localBookDetail = await js(win, `window.api.library.get(${JSON.stringify(localBook.id)})`)
+  const importedStat = fs.statSync(localBookDetail.filePath)
+  check('imported fixture copy matched generated size', importedStat.size === pair.broken.length, `${importedStat.size}`)
+  fs.writeFileSync(localBookDetail.filePath, pair.fixed)
+  const targetMtime =
+    Number.isFinite(firstDone.sourceMtime) && firstDone.sourceMtime > 0
+      ? Math.floor(firstDone.sourceMtime)
+      : Math.floor(importedStat.mtimeMs)
+  let mtimeAttempt = targetMtime
+  for (let attempt = 0; attempt < 4; attempt++) {
+    fs.utimesSync(localBookDetail.filePath, importedStat.atime, new Date(mtimeAttempt))
+    const actual = Math.floor(fs.statSync(localBookDetail.filePath).mtimeMs)
+    if (actual === targetMtime) break
+    mtimeAttempt += targetMtime - actual
+  }
+  const beforeUi = await status(win, localBook.id)
+  const repairedStat = fs.statSync(localBookDetail.filePath)
+  check(
+    'repaired source keeps artifact fresh',
+    beforeUi.stale === false && beforeUi.version === version0,
+    JSON.stringify({
+      stale: beforeUi.stale,
+      version: beforeUi.version,
+      size: repairedStat.size,
+      mtime: Math.floor(repairedStat.mtimeMs),
+      expected: firstDone.sourceMtime
+    })
+  )
+
+  const versionDir0 = path.join(userData, 'reflow', localBook.id, version0)
+  const manifest0 = JSON.parse(fs.readFileSync(path.join(versionDir0, 'manifest.json'), 'utf8'))
+  const page0Images0 = (manifest0.images || []).filter((item) => item.page === 0)
+  const page0ImageBytes0 = page0Images0.map((item) =>
+    fs.readFileSync(path.join(versionDir0, 'images', path.basename(item.file))).toString('base64')
+  )
+  check(
+    'initial artifact contains page zero image',
+    page0Images0.length > 0 && page0ImageBytes0.length === page0Images0.length,
+    JSON.stringify(page0Images0.map((item) => item.id))
+  )
+
+  // 进入重排阅读，确认缺失块出现
+  await js(win, `document.querySelector('[data-reflow-mode="reflow"]')?.click()`)
+  await waitFor(win, '!!document.querySelector("[data-reflow-reader]")', 15000, 'local reflow reader')
+  await waitFor(win, 'document.querySelectorAll(".rf-missing").length === 2', 20000, 'two missing blocks')
+  const missingPagesBefore = await js(
+    win,
+    `[...document.querySelectorAll('.rf-missing')].map((el) => Number(el.dataset.page))`
+  )
+  check('reflow shows missing pages 1 and 3', missingPagesBefore.join(',') === '1,3', JSON.stringify(missingPagesBefore))
+  const retryButtons = await js(
+    win,
+    `[...document.querySelectorAll('.rf-missing [data-reflow-retry-page]')].map((btn) => ({page:Number(btn.closest('.rf-missing')?.dataset.page), text:btn.innerText, disabled:btn.disabled}))`
+  )
+  check(
+    'missing blocks expose retry page buttons',
+    retryButtons.length === 2 &&
+      retryButtons.every((item) => /重试此页/.test(item.text) && item.disabled === false),
+    JSON.stringify(retryButtons)
+  )
+
+  // 就地重试成功：页面 1 恢复并发布新版本
+  const clickedRetry1 = await js(
+    win,
+    `(()=>{const block=[...document.querySelectorAll('.rf-missing')].find((el)=>Number(el.dataset.page)===1); const btn=block?.querySelector('[data-reflow-retry-page]'); if(!btn) return false; block.scrollIntoView({block:'center'}); btn.click(); return true})()`
+  )
+  check('click local retry on page 1', clickedRetry1 === true)
+  await sleep(250)
+  const retry1Status = await waitFor(
+    win,
+    `(async()=>{const s=await window.api.reflow.status(${JSON.stringify(localBook.id)}); const j=s.job; return j && Array.isArray(j.targetPages) && j.targetPages.join(',') === '1' && j.processed === 1 && ['completed','partial','failed','canceled'].includes(j.status) ? s : null})()`,
+    120000,
+    'UI local retry page 1 finished'
+  )
+  const version1 = retry1Status.version
+  check(
+    'local retry page 1 job completes with target metadata',
+    retry1Status.job.status === 'completed' &&
+      retry1Status.job.failedPages === 0 &&
+      retry1Status.job.total === 1 &&
+      retry1Status.job.processed === 1 &&
+      retry1Status.job.rangeStart === 0 &&
+      retry1Status.job.rangeEnd === 4,
+    JSON.stringify(retry1Status.job)
+  )
+  check(
+    'successful local retry publishes new version',
+    retry1Status.hasArtifact === true && !!version1 && version1 !== version0,
+    `${version0} -> ${version1}`
+  )
+  await waitFor(
+    win,
+    `!!document.querySelector('.rf-para') && [...document.querySelectorAll('.rf-para')].some((el)=>el.innerText.includes('Recovered page one content now readable.')) && ![...document.querySelectorAll('.rf-missing')].some((el)=>Number(el.dataset.page)===1)`,
+    20000,
+    'recovered page 1 rendered in place'
+  )
+  const domAfterRetry = await js(
+    win,
+    `(()=>{const reader=document.querySelector('[data-reflow-reader]'); const scroller=reader.querySelector('.rf-scroller'); const units=[...reader.querySelectorAll('.rf-unit')]; const missing=[...reader.querySelectorAll('.rf-missing')].map((el)=>Number(el.dataset.page)); const recovered=[...reader.querySelectorAll('.rf-para')].find((el)=>el.innerText.includes('Recovered page one content now readable.')); const sr=scroller.getBoundingClientRect(); const rr=recovered?.getBoundingClientRect(); return {missing, pageOrder:units.map((el)=>Number(el.dataset.page)), recoveredVisible: !!rr && rr.bottom >= sr.top && rr.top <= sr.bottom, title: reader.querySelector('.rf-chapter-title')?.innerText||''}})()`
+  )
+  check(
+    'page 1 missing block replaced without losing page order',
+    domAfterRetry.missing.join(',') === '3' &&
+      domAfterRetry.pageOrder.indexOf(1) > domAfterRetry.pageOrder.indexOf(0) &&
+      domAfterRetry.pageOrder.indexOf(1) < domAfterRetry.pageOrder.indexOf(2) &&
+      domAfterRetry.pageOrder.indexOf(2) < domAfterRetry.pageOrder.indexOf(4),
+    JSON.stringify(domAfterRetry)
+  )
+  check('reading position stays near recovered paragraph', domAfterRetry.recoveredVisible === true, JSON.stringify(domAfterRetry))
+
+  const afterSuccess = await collectActiveBlocks(win, localBook.id)
+  const pageSignatures = (blocks, page) =>
+    blocks.filter((block) => block.page === page).map(blockSignature)
+  check(
+    'retry restores only target page content and composes in original position',
+    JSON.stringify(pageSignatures(afterSuccess.blocks, 0)) === JSON.stringify(pageSignatures(initial.blocks, 0)) &&
+      JSON.stringify(pageSignatures(afterSuccess.blocks, 2)) === JSON.stringify(pageSignatures(initial.blocks, 2)) &&
+      JSON.stringify(pageSignatures(afterSuccess.blocks, 4)) === JSON.stringify(pageSignatures(initial.blocks, 4)) &&
+      afterSuccess.blocks.some(
+        (block) => block.page === 1 && block.type === 'paragraph' && (block.text ?? '').includes('Recovered page one content')
+      ) &&
+      afterSuccess.blocks.some((block) => block.type === 'missing' && block.page === 3),
+    JSON.stringify(afterSuccess.blocks.map(blockSignature))
+  )
+  check(
+    'successful retry keeps chapter structure intact',
+    afterSuccess.metas.length === initial.metas.length &&
+      afterSuccess.metas.map((meta) => meta.title).join('|') ===
+        initial.metas.map((meta) => meta.title).join('|'),
+    `${initial.metas.length} -> ${afterSuccess.metas.length}`
+  )
+  const versionDir1 = path.join(userData, 'reflow', localBook.id, version1)
+  const manifest1 = JSON.parse(fs.readFileSync(path.join(versionDir1, 'manifest.json'), 'utf8'))
+  const page0Images1 = (manifest1.images || []).filter((item) => item.page === 0)
+  const page0ImageBytes1 = page0Images1.map((item) =>
+    fs.readFileSync(path.join(versionDir1, 'images', path.basename(item.file))).toString('base64')
+  )
+  const page1Images1 = (manifest1.images || []).filter((item) => item.page === 1)
+  check(
+    'non-target page images reused and target page image regenerated',
+    JSON.stringify(page0Images0) === JSON.stringify(page0Images1) &&
+      JSON.stringify(page0ImageBytes0) === JSON.stringify(page0ImageBytes1) &&
+      page1Images1.length > 0 &&
+      fs.existsSync(path.join(versionDir1, 'images', path.basename(page1Images1[0].file))) &&
+      manifest1.failedPages === 1,
+    JSON.stringify({ page0: page0Images1.length, page1: page1Images1.length, failedPages: manifest1.failedPages })
+  )
+  const retry1JobId = retry1Status.job.id
+  const sidecarPath = path.join(userData, 'reflow', localBook.id, '.jobs', `${retry1JobId}.json`)
+  const sidecar = fs.existsSync(sidecarPath)
+    ? JSON.parse(fs.readFileSync(sidecarPath, 'utf8'))
+    : null
+  check(
+    'local retry target page metadata persisted',
+    JSON.stringify(sidecar?.targetPages) === '[1]',
+    JSON.stringify(sidecar)
+  )
+
+  // 就地重试仍失败：保留旧版本、缺失提示与可重试按钮
+  const clickedRetry3 = await js(
+    win,
+    `(()=>{const block=[...document.querySelectorAll('.rf-missing')].find((el)=>Number(el.dataset.page)===3); const btn=block?.querySelector('[data-reflow-retry-page]'); if(!btn) return false; block.scrollIntoView({block:'center'}); btn.click(); return true})()`
+  )
+  check('click local retry on broken page 3', clickedRetry3 === true)
+  await sleep(250)
+  const retry3Status = await waitFor(
+    win,
+    `(async()=>{const s=await window.api.reflow.status(${JSON.stringify(localBook.id)}); const j=s.job; return j && Array.isArray(j.targetPages) && j.targetPages.join(',') === '3' && j.processed === 1 && ['completed','partial','failed','canceled'].includes(j.status) ? s : null})()`,
+    120000,
+    'UI local retry page 3 finished'
+  )
+  check(
+    'still-failed local retry reports failure and keeps active version',
+    retry3Status.job.status === 'failed' &&
+      retry3Status.job.failedPages === 1 &&
+      retry3Status.job.total === 1 &&
+      retry3Status.job.processed === 1 &&
+      !!retry3Status.job.error &&
+      retry3Status.version === version1 &&
+      retry3Status.hasArtifact === true,
+    JSON.stringify({ job: retry3Status.job, version: retry3Status.version })
+  )
+  await waitFor(
+    win,
+    `(()=>{const block=[...document.querySelectorAll('.rf-missing')].find((el)=>Number(el.dataset.page)===3); const err=block?.querySelector('[data-reflow-retry-error]'); const btn=block?.querySelector('[data-reflow-retry-page]'); return !!block && !!err && /重试失败/.test(err.innerText) && !!btn && !btn.disabled && /重试此页/.test(btn.innerText)})()`,
+    15000,
+    'inline retry failure state shown'
+  )
+  const domAfterFailure = await js(
+    win,
+    `(()=>{const reader=document.querySelector('[data-reflow-reader]'); const units=[...reader.querySelectorAll('.rf-unit')]; return {missing:[...reader.querySelectorAll('.rf-missing')].map((el)=>Number(el.dataset.page)), pageOrder:units.map((el)=>Number(el.dataset.page)), error:[...reader.querySelectorAll('.rf-missing [data-reflow-retry-error]')].map((el)=>el.innerText), para:[...reader.querySelectorAll('.rf-para')].map((el)=>el.innerText).join('\\n')}})()`
+  )
+  check(
+    'failed retry keeps missing prompt and surrounding content',
+    domAfterFailure.missing.join(',') === '3' &&
+      domAfterFailure.error.length === 1 &&
+      domAfterFailure.pageOrder.indexOf(1) > domAfterFailure.pageOrder.indexOf(0) &&
+      domAfterFailure.pageOrder.indexOf(3) > domAfterFailure.pageOrder.indexOf(2) &&
+      domAfterFailure.pageOrder.indexOf(4) > domAfterFailure.pageOrder.indexOf(3) &&
+      domAfterFailure.para.includes('Recovered page one content now readable.'),
+    JSON.stringify(domAfterFailure)
+  )
+  const afterFailure = await collectActiveBlocks(win, localBook.id)
+  check(
+    'failed retry leaves artifact content unchanged',
+    afterFailure.metas.length === afterSuccess.metas.length &&
+      afterFailure.blocks.filter((block) => block.type === 'missing').map((block) => block.page).join(',') === '3' &&
+      afterFailure.blocks.some(
+        (block) => block.page === 1 && (block.text ?? '').includes('Recovered page one content')
+      ),
+    JSON.stringify(afterFailure.blocks.map(blockSignature))
+  )
+  const versionDirAfterFailure = path.join(userData, 'reflow', localBook.id, version1)
+  check(
+    'failed retry keeps artifact on disk',
+    fs.existsSync(path.join(versionDirAfterFailure, 'book.epub')) &&
+      fs.existsSync(path.join(versionDirAfterFailure, 'manifest.json')),
+    versionDirAfterFailure
+  )
+
+  // 清理 OCR / 任务数据也会清理局部重试 sidecar，但不影响产物
+  const ocrClean = await js(win, `window.api.reflow.cleanupOcr(${JSON.stringify(localBook.id)})`)
+  check(
+    'cleanup OCR clears local retry metadata and keeps artifact',
+    ocrClean.hasArtifact === true &&
+      !fs.existsSync(path.join(userData, 'reflow', localBook.id, '.jobs')),
+    JSON.stringify({ hasArtifact: ocrClean.hasArtifact, jobs: fs.existsSync(path.join(userData, 'reflow', localBook.id, '.jobs')) })
+  )
+
+  await js(win, `window.api.conversations.remove(${JSON.stringify(localConv.id)})`)
+  const deletedLocal = await js(win, `window.api.library.deleteBook(${JSON.stringify(localBook.id)})`)
+  check(
+    'local retry book cleanup removes reflow data',
+    deletedLocal.deleted === true && !fs.existsSync(path.join(userData, 'reflow', localBook.id)),
+    JSON.stringify(deletedLocal)
+  )
 }
 
 async function main(win) {
@@ -311,6 +736,12 @@ async function main(win) {
   await waitFor(win, '!!document.querySelector(".book-card")', 8000, 'book card')
   await js(win, `document.querySelector('.book-card .book-head').click()`)
   await waitFor(win, '!!document.querySelector(".reflow-book-info")', 12000, 'reflow data line')
+  await waitFor(
+    win,
+    `(()=>{const el=document.querySelector('.reflow-book-info'); return !!el && /KB|MB|B/.test(el.innerText)})()`,
+    12000,
+    'reflow data sizes loaded'
+  )
   const bookInfo = await js(win, `document.querySelector('.reflow-book-info').innerText`)
   check('book management shows real sizes', /KB|MB|B/.test(bookInfo), bookInfo.replace(/\s+/g, ' '))
   await js(win, `document.querySelector('[data-reflow-menu]').click()`)
@@ -399,6 +830,8 @@ async function main(win) {
   const deleted = await js(win, `window.api.library.deleteBook(${JSON.stringify(book.id)})`)
   check('book deleted', deleted.deleted === true, JSON.stringify(deleted))
   check('reflow dir gone', !fs.existsSync(path.join(userData, 'reflow', book.id)), '')
+
+  await testLocalRetry(win)
 
   const failed = results.filter((item) => !item.ok)
   console.log(`\n${failed.length === 0 ? 'REFLOW E2E ALL PASS' : `${failed.length} REFLOW E2E FAILURES`}`)
