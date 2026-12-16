@@ -1,0 +1,21 @@
+src/main/reflow/structure.ts
+  s_969d46d6a024a2::t_f1b8173b4fcd7a 1-550
+src/main/reflow/text.ts
+  s_969d46d6a024a2::t_de6a7bc8d30eb7 1-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "34f217eebd2b72d769b08e52e39791fb16265029",
+  "prompts": {},
+  "sessions": {
+    "s_969d46d6a024a2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27cb9-647c-7c22-8e70-f794f066d529",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "周康 <1412873631@qq.com>"
+    }
+  }
+}
