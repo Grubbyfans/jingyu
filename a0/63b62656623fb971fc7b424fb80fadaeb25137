@@ -1,0 +1,39 @@
+electron.vite.config.ts
+  s_cdb035a07882f5::t_72408562ff3cbf 31-35,48-51,66-69
+scripts/e2e-reflow-crash.cjs
+  s_886d18d1ccd56d::t_3c4ec3e0830fb9 1-107
+src/main/index.ts
+  s_cdb035a07882f5::t_19de190a1d44f2 6-7,10-12,50,62-73
+src/main/reflow/regionRenderer.ts
+  s_cdb035a07882f5::t_b30ac76ae6c16e 1-472
+src/preload/render.ts
+  s_cdb035a07882f5::t_fe5c555aed6b26 1-25
+src/renderer/render.html
+  s_cdb035a07882f5::t_14962892bb1157 1-14
+src/renderer/src/render/main.ts
+  s_cdb035a07882f5::t_4d9c7ea2a406da 1-335
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a063b62656623fb971fc7b424fb80fadaeb25137",
+  "prompts": {},
+  "sessions": {
+    "s_886d18d1ccd56d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a259ac-ad14-71d1-b77f-a96a1bb0dbce",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "周康 <1412873631@qq.com>"
+    },
+    "s_cdb035a07882f5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25a04-5268-7531-9740-d8b1b4c7f4b2",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "周康 <1412873631@qq.com>"
+    }
+  }
+}
