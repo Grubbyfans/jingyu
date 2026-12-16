@@ -1,0 +1,22 @@
+src/renderer/src/components/reading/ReflowView.vue
+  h_7f20b2a03eb3b6 656-661,664-674
+src/renderer/src/components/settings/SettingsModal.vue
+  h_7f20b2a03eb3b6 8-9,12-13,31,36,41-42,46-54,388-395,404-601,1109-1115,1125-1134,1278-1292,1661-1677
+src/renderer/src/composables/useConversationActions.ts
+  h_7f20b2a03eb3b6 31
+src/renderer/src/stores/reading.ts
+  h_7f20b2a03eb3b6 3,7-17,27,29,39-41,78-81,84-95,99,224-312,319-322,331,342-344,350-356
+src/shared/copy.ts
+  h_7f20b2a03eb3b6 312
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "822dfdb00e3fe7035795759f1a63f714a1fe35f8",
+  "prompts": {},
+  "humans": {
+    "h_7f20b2a03eb3b6": {
+      "author": "周康 <1412873631@qq.com>"
+    }
+  }
+}
