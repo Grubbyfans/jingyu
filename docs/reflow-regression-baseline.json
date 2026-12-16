@@ -1,0 +1,90 @@
+{
+  "fixtureVersion": "reflow-fixtures-v1",
+  "generatedBy": "scripts/e2e-reflow-regression.cjs",
+  "note": "确定性 PDF fixture 重排回归基线；OCR CER 为字符错误率，越小越好；修改 fixture 时同步更新此文件。",
+  "categories": {
+    "text-structure": {
+      "pages": 3,
+      "failedPages": 0,
+      "chapters": 3,
+      "chars": 671,
+      "images": 0,
+      "imageNonBlankRate": 1,
+      "epubValid": true,
+      "epubcheck": "pass"
+    },
+    "scanned-ocr": {
+      "ocrCer": 0,
+      "ocrKeywordHitRate": 1,
+      "ocrChars": 84,
+      "pages": 2,
+      "failedPages": 0,
+      "chapters": 1,
+      "chars": 84,
+      "images": 0,
+      "imageNonBlankRate": 1,
+      "epubValid": true,
+      "epubcheck": "pass"
+    },
+    "formula-table": {
+      "pages": 3,
+      "failedPages": 0,
+      "chapters": 1,
+      "chars": 219,
+      "images": 3,
+      "imageNonBlankRate": 1,
+      "epubValid": true,
+      "epubcheck": "pass"
+    },
+    "visuals": {
+      "pages": 2,
+      "failedPages": 0,
+      "chapters": 1,
+      "chars": 251,
+      "images": 3,
+      "imageNonBlankRate": 1,
+      "epubValid": true,
+      "epubcheck": "pass"
+    },
+    "margins-blank": {
+      "pages": 5,
+      "failedPages": 1,
+      "chapters": 1,
+      "chars": 559,
+      "images": 0,
+      "imageNonBlankRate": 1,
+      "epubValid": true,
+      "epubcheck": "pass"
+    },
+    "rotate-crop-size": {
+      "pages": 6,
+      "failedPages": 0,
+      "chapters": 1,
+      "chars": 218,
+      "images": 6,
+      "imageNonBlankRate": 1,
+      "epubValid": true,
+      "epubcheck": "pass"
+    },
+    "oversized": {
+      "pages": 1,
+      "failedPages": 0,
+      "chapters": 1,
+      "chars": 56,
+      "images": 1,
+      "imageNonBlankRate": 1,
+      "epubValid": true,
+      "epubcheck": "pass"
+    },
+    "failure-isolation": {
+      "pages": 3,
+      "failedPages": 1,
+      "chapters": 1,
+      "chars": 281,
+      "images": 0,
+      "imageNonBlankRate": 1,
+      "epubValid": true,
+      "epubcheck": "pass"
+    }
+  }
+}

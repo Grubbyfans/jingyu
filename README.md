@@ -208,7 +208,9 @@ npm run e2e:pdf    # PDF 原版阅读回归（缺少外部 PDF 时清晰 SKIP �
 npm run e2e:render # 隐藏渲染窗口专项：矢量插图 / 公式 / 表格 / 旋转 / CropBox / 崩溃恢复 / 内存 / EPUB
 npm run e2e:reflow # PDF 重排 / OCR 端到端（可用 E2E_PDF 指定真实 PDF；缺失时回退到自动生成的 60 页确定性 PDF）
 npm run e2e:reflow:crash # 重排任务崩溃恢复两阶段回归（同样支持生成 PDF 回退）
+npm run e2e:reflow:regression # PDF 重排 8 类确定性样本统一回归，输出指标并与 docs/reflow-regression-baseline.json 对比
 npm run fixtures:render  # 生成确定性矢量测试样本（e2e:render 会自动生成）
+npm run fixtures:reflow  # 仅生成 8 类 PDF 重排回归样本（e2e:reflow:regression 会自动生成）
 ```
 
 测试说明：
@@ -218,6 +220,7 @@ npm run fixtures:render  # 生成确定性矢量测试样本（e2e:render 会自
 - `npm run e2e:mobi` 默认依赖 `/Users/zhou/book` 下的 MOBI / AZW3 样书，可通过 `E2E_MOBI`、`E2E_AZW3` 覆盖；缺失时输出 SKIP 说明并以 0 退出。`npm run e2e:pdf` 缺失默认 PDF 时同样 skip，可通过 `E2E_PDF` 指定。
 - `npm run e2e:reflow` / `npm run e2e:reflow:crash` 默认优先使用 `E2E_PDF` 或 `/Users/zhou/book` 下的真实扫描 PDF；若两者都不存在会明确提示并回退到自动生成的 60 页文本 + 矢量图 PDF。设置 `E2E_REFLOW_SAMPLE=fixture` 可强制使用生成样本；数据目录可用 `E2E_REFLOW_DIR` / `E2E_REFLOW_CRASH_DIR` 覆盖。
 - `npm run e2e:render` 需要系统 `node` 生成 fixtures（可用 `NODE_BIN` 指定），EPUBCheck 校验依赖 `/opt/homebrew/bin/epubcheck`（可选外部工具，未安装时对应断言会失败）。
+- `npm run e2e:reflow:regression` 自动生成并覆盖 8 类确定性 PDF 样本（纯文本/多级目录/多栏、扫描 OCR、公式与跨页表格、矢量与混合插图、页眉页脚/空白页、旋转/CropBox/不同尺寸、超大页、损坏与单页失败），逐类校验 EPUB 结构、图片非空白/方向/裁剪、OCR 关键文本命中率与近似 CER、失败页缺失块与原页入口，并对比基线 `docs/reflow-regression-baseline.json`。详细指标、门槛与已知限制见 `docs/JingYu-PDF-重排回归基线.md`。EPUBCheck 为可选外部工具：存在时自动启用，未安装时标记 skip 并保留内置 EPUB 结构/链接/图片校验。更新基线使用 `E2E_UPDATE_BASELINE=1 npm run e2e:reflow:regression`；真实公开 PDF 扩展仍通过 `E2E_PDF=/path/to.pdf npm run e2e:reflow` 运行，不在仓库内分发。
 - 截图写入 `docs/screenshots/`（已在 `.gitignore` 中忽略）；运行测试后 `git status` 不应出现被跟踪产物变化。
 
 

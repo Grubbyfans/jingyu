@@ -400,6 +400,43 @@ async function testReflowLayoutFixes() {
     columnText
   )
 
+  const edgeColumnPages = [
+    pageOf(0, [
+      line('Left column line one describes the trail.', 0.082, 0.105, 0.312),
+      line('Right column line one follows the ridge.', 0.588, 0.105, 0.313),
+      line('Left column line two names the old gate.', 0.082, 0.135, 0.322),
+      line('Right column line two crosses the stream.', 0.588, 0.135, 0.333),
+      line('Left column line three mentions the spring.', 0.082, 0.165, 0.339),
+      line('Right column line three reaches the village.', 0.588, 0.165, 0.344)
+    ])
+  ]
+  const edgeColumnBlocks = recoverChapters(edgeColumnPages)
+    .chapters.flatMap((chapter) => chapter.blocks)
+    .filter((block) => block.type === 'paragraph')
+  const edgeColumnText = edgeColumnBlocks.map((block) => block.text ?? '')
+  check(
+    'column split boundary keeps all left lines before right',
+    edgeColumnBlocks.length === 2 &&
+      edgeColumnText[0].includes('Left column line three') &&
+      edgeColumnText[1].startsWith('Right column line one'),
+    edgeColumnText.map((text) => text.slice(0, 24)).join(' || ')
+  )
+
+  const periodPages = [
+    pageOf(0, [line('First page ends with an English period.', 0.1, 0.2, 0.7)]),
+    pageOf(1, [line('Second page starts a new paragraph.', 0.1, 0.2, 0.7)])
+  ]
+  const periodBlocks = recoverChapters(periodPages)
+    .chapters.flatMap((chapter) => chapter.blocks)
+    .filter((block) => block.type === 'paragraph')
+  check(
+    'english period prevents cross-page paragraph merge',
+    periodBlocks.length === 2 &&
+      periodBlocks[0].page === 0 &&
+      periodBlocks[1].page === 1,
+    periodBlocks.map((block) => `${block.page}:${(block.text ?? '').slice(0, 16)}`).join(' | ')
+  )
+
   check(
     'outline anchors split chapters',
     outlineResult.chapters.length === 2 &&

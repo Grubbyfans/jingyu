@@ -32,7 +32,7 @@ const CHAPTER_RE = /^第[0-9０-９一二三四五六七八九十百千零〇两
 const SECTION_RE = /^第[0-9０-９一二三四五六七八九十百千零〇两]+(?:小节|节)/
 const SPECIAL_HEADING_RE = /^(序言?|前言|后记|附录|跋|引言|导言|结语|致谢)(\s|$|[：:])/
 const ENGLISH_CHAPTER_RE = /^(chapter|part|section)\s+[0-9ivxlcdm]+/i
-const TERMINAL_RE = /[。！？!?…；;：:”』」）)]$/
+const TERMINAL_RE = /[。！？!?…；;：:”』」）).]$/
 const HEADING_END_RE = /[。！？!?；;…]$/
 const BULLET_RE = /^[·•●▪■□◆\-—*]\s*/
 const NUMBERED_ITEM_RE = /^(?:\d{1,3}|[一二三四五六七八九十]{1,3})[.．、)）]\s*/
@@ -204,7 +204,18 @@ function detectColumnSplit(lines: Line[]): number | null {
     const score = Math.min(left, right) - cross * 1.5
     if (!best || score > best.score) best = { split, score }
   }
-  return best?.split ?? null
+  if (!best) return null
+  const leftEdges = lines
+    .filter((line) => line.x + line.width <= best.split + 0.005)
+    .map((line) => line.x + line.width)
+  const rightStarts = lines
+    .filter((line) => line.x >= best.split - 0.005)
+    .map((line) => line.x)
+  if (leftEdges.length === 0 || rightStarts.length === 0) return best.split
+  const leftMax = Math.max(...leftEdges)
+  const rightMin = Math.min(...rightStarts)
+  // 取两栏之间的空隙中点，避免边界贴近栏边导致个别行被判为跨栏
+  return leftMax + 0.005 < rightMin - 0.005 ? (leftMax + rightMin) / 2 : best.split
 }
 
 /** 双栏页面按栏重排：跨栏行作为分段边界，栏内自上而下阅读。 */
@@ -212,10 +223,13 @@ function orderLines(lines: Line[]): Line[] {
   const split = detectColumnSplit(lines)
   const byY = (a: Line, b: Line): number => a.y - b.y || a.x - b.x
   if (split == null) return [...lines].sort(byY)
-  const spanning = lines
-    .filter((line) => line.x < split && line.x + line.width > split)
-    .sort(byY)
-  const regular = lines.filter((line) => !(line.x < split && line.x + line.width > split))
+  const classify = (line: Line): 'left' | 'right' | 'span' => {
+    if (line.x + line.width <= split + 0.005) return 'left'
+    if (line.x >= split - 0.005) return 'right'
+    return 'span'
+  }
+  const spanning = lines.filter((line) => classify(line) === 'span').sort(byY)
+  const regular = lines.filter((line) => classify(line) !== 'span')
   const bands: Line[][] = Array.from({ length: spanning.length + 1 }, () => [])
   for (const line of regular) {
     let band = 0
@@ -231,8 +245,9 @@ function orderLines(lines: Line[]): Line[] {
     const right: Line[] = []
     const other: Line[] = []
     for (const line of bands[i]) {
-      if (line.x + line.width <= split + 0.005) left.push(line)
-      else if (line.x >= split - 0.005) right.push(line)
+      const side = classify(line)
+      if (side === 'left') left.push(line)
+      else if (side === 'right') right.push(line)
       else other.push(line)
     }
     left.sort(byY)
