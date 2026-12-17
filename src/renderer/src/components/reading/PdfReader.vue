@@ -1187,7 +1187,7 @@ onBeforeUnmount(() => {
 
       <div class="pt-group">
         <button class="pt-btn" :aria-label="COPY.pdf.zoomOut" v-tip="COPY.pdf.zoomOut" @click="zoomOut">
-          <AppIcon name="close" :size="12" />
+          <AppIcon name="minus" :size="14" />
         </button>
         <span class="pt-zoom">{{ currentZoomPercent }}%</span>
         <button class="pt-btn" :aria-label="COPY.pdf.zoomIn" v-tip="COPY.pdf.zoomIn" @click="zoomIn">
