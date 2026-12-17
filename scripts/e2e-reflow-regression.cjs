@@ -891,10 +891,7 @@ async function runCategory(win, category, book) {
       `window.api.settings.update({ lastConversationId: ${JSON.stringify(conv.id)}, theme: 'light' })`
     )
     await win.webContents.reload()
-    await waitFor(win, '!!document.querySelector(".composer-input")', 20000, 'composer after reload')
-    await waitFor(win, '!!document.querySelector("[data-pdf-start]")', 20000, 'pdf start card')
-    await js(win, `document.querySelector('[data-pdf-start]').click()`)
-    await waitFor(win, '!!document.querySelector("[data-pdf-reader]")', 15000, 'pdf reader')
+    await waitFor(win, '!!document.querySelector("[data-pdf-reader]")', 20000, 'pdf reader auto-enter')
     await waitFor(win, '!!document.querySelector(\'[data-reflow-mode="reflow"]\')', 15000, 'reflow mode button')
     await js(win, `document.querySelector('[data-reflow-mode="reflow"]').click()`)
     await waitFor(win, '!!document.querySelector("[data-reflow-reader]")', 15000, 'reflow reader')

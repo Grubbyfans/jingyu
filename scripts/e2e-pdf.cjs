@@ -119,20 +119,10 @@ async function main(win) {
   check('conversation uses page total', conv.totalChapters === book.pageCount, `${conv.totalChapters}/${book.pageCount}`)
   check('conversation starts page 1', conv.pdfPage === 0, String(conv.pdfPage))
 
+  const openStarted = Date.now()
   await js(win, `window.api.settings.update({ lastConversationId: ${JSON.stringify(conv.id)}, theme: 'light' })`)
   await win.webContents.reload()
-  await waitFor(win, '!!document.querySelector(".composer-input")', 20000, 'reload composer')
-  await waitFor(win, '!!document.querySelector("[data-pdf-start]")', 20000, 'pdf start card')
-  const composer = await js(
-    win,
-    `(()=>{const t=document.querySelector('.composer-input'); const b=document.querySelector('[data-send]'); return {disabled:t?t.disabled:null, placeholder:t?t.placeholder:null, sendDisabled:b?b.disabled:null}})()`
-  )
-  check('pdf chat disabled', composer.disabled === true && composer.sendDisabled === true, JSON.stringify(composer))
-  await shot(win, 'pdf-chat-start')
-
-  const openStarted = Date.now()
-  await js(win, `document.querySelector('[data-pdf-start]').click()`)
-  await waitFor(win, `!!document.querySelector('[data-pdf-reader]')`, 15000, 'pdf reader mounted')
+  await waitFor(win, `!!document.querySelector('[data-pdf-reader]')`, 20000, 'pdf reader auto-enter')
   await waitFor(win, `!!document.querySelector('.pdf-toolbar')`, 20000, 'pdf toolbar')
   await waitFor(
     win,
@@ -539,6 +529,13 @@ async function main(win) {
   )
 
   await waitFor(win, '!!document.querySelector("[data-pdf-start]")', 10000, 'start card after exit')
+  await waitFor(win, '!!document.querySelector(".composer-input")', 10000, 'composer after exit')
+  const composer = await js(
+    win,
+    `(()=>{const t=document.querySelector('.composer-input'); const b=document.querySelector('[data-send]'); return {disabled:t?t.disabled:null, placeholder:t?t.placeholder:null, sendDisabled:b?b.disabled:null}})()`
+  )
+  check('pdf chat disabled', composer.disabled === true && composer.sendDisabled === true, JSON.stringify(composer))
+  await shot(win, 'pdf-chat-start')
   await js(win, `document.querySelector('[data-pdf-start]').click()`)
   await waitFor(win, `!!document.querySelector('.pdf-toolbar')`, 20000, 'reopen reader')
   const restored = await js(
@@ -611,10 +608,7 @@ async function main(win) {
 
   await js(win, `window.api.settings.update({ theme: 'dark' })`)
   await win.webContents.reload()
-  await waitFor(win, '!!document.querySelector(".composer-input")', 20000, 'dark reload')
-  await waitFor(win, '!!document.querySelector("[data-pdf-start]")', 20000, 'dark start card')
-  await js(win, `document.querySelector('[data-pdf-start]').click()`)
-  await waitFor(win, `!!document.querySelector('.pdf-toolbar')`, 20000, 'dark reader')
+  await waitFor(win, `!!document.querySelector('.pdf-toolbar')`, 20000, 'dark reader auto-enter')
   await waitFor(
     win,
     `document.querySelector('.pdf-single .pdf-page-shell')?.dataset.state === 'ready'`,

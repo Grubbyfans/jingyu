@@ -32,6 +32,11 @@ export function useConversationActions() {
     library.setActive(id)
     library.setContextProject(conversation.projectId)
     await chat.load(conversation)
+    if (token !== switchToken) return
+    if (conversation.bookFormat === 'pdf') {
+      await reading.enter(conversation)
+      if (token !== switchToken) return
+    }
     await settings.update({ lastConversationId: id })
   }
 

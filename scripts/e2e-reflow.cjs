@@ -238,9 +238,7 @@ async function testLocalRetry(win) {
     `window.api.settings.update({ lastConversationId: ${JSON.stringify(localConv.id)}, theme: 'light' })`
   )
   await win.webContents.reload()
-  await waitFor(win, '!!document.querySelector("[data-pdf-start]")', 20000, 'local pdf start card')
-  await js(win, `document.querySelector('[data-pdf-start]').click()`)
-  await waitFor(win, '!!document.querySelector("[data-pdf-reader]")', 15000, 'local pdf reader')
+  await waitFor(win, '!!document.querySelector("[data-pdf-reader]")', 20000, 'local pdf auto-enter reader')
   await waitFor(win, '!!document.querySelector(".pdf-page-shell")', 20000, 'local pdf pages')
 
   await js(
@@ -567,9 +565,7 @@ async function main(win) {
     `window.api.settings.update({ lastConversationId: ${JSON.stringify(conv.id)}, theme: 'light' })`
   )
   await win.webContents.reload()
-  await waitFor(win, '!!document.querySelector("[data-pdf-start]")', 20000, 'pdf start card')
-  await js(win, `document.querySelector('[data-pdf-start]').click()`)
-  await waitFor(win, '!!document.querySelector("[data-pdf-reader]")', 15000, 'pdf reader')
+  await waitFor(win, '!!document.querySelector("[data-pdf-reader]")', 20000, 'pdf auto-enter reader')
   await waitFor(win, '!!document.querySelector(".pdf-page-shell")', 20000, 'pdf pages')
   await sleep(900)
   await shot(win, 'reflow-original-toolbar')
