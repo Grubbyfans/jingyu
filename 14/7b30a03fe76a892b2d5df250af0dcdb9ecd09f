@@ -1,0 +1,25 @@
+scripts/e2e-pdf.cjs
+  s_918235d047caff::t_f308431df452cf 122,125,532-538,611
+scripts/e2e-reflow-regression.cjs
+  s_918235d047caff::t_8d1eb7e91817e8 894
+scripts/e2e-reflow.cjs
+  s_918235d047caff::t_781176cdb082b0 241,568
+src/renderer/src/composables/useConversationActions.ts
+  s_918235d047caff::t_f80a8e25d7ed0a 35-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "147b30a03fe76a892b2d5df250af0dcdb9ecd09f",
+  "prompts": {},
+  "sessions": {
+    "s_918235d047caff": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a281f5-0d9e-7dd3-8879-9ded71c3ce5a",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "周康 <1412873631@qq.com>"
+    }
+  }
+}
