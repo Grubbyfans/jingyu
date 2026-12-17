@@ -1,5 +1,10 @@
 appId: com.jingyu.reader
 productName: JingYu
+electronLanguages:
+  - en
+  - zh_CN
+  - zh_TW
+afterPack: scripts/after-pack.cjs
 copyright: Copyright © 2026 JingYu
 directories:
   buildResources: build
@@ -8,6 +13,18 @@ files:
   - out/**/*
   - package.json
   - node_modules/**/*
+  - '!**/*.map'
+  - '!out/selftest*'
+  - '!out/realcheck.cjs'
+  - '!node_modules/onnxruntime-node/bin/napi-v6/linux/**'
+  - '!node_modules/onnxruntime-node/bin/napi-v6/darwin/x64/**'
+  - '!node_modules/pdfjs-dist/build/**'
+  - '!node_modules/pdfjs-dist/web/**'
+  - '!node_modules/pdfjs-dist/image_decoders/**'
+  - '!node_modules/pdfjs-dist/legacy/web/**'
+  - '!node_modules/pdfjs-dist/legacy/image_decoders/**'
+  - '!node_modules/better-sqlite3/deps/**'
+  - '!node_modules/better-sqlite3/src/**'
 asar: true
 asarUnpack:
   - node_modules/better-sqlite3/**
