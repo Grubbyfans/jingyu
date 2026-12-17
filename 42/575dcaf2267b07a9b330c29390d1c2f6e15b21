@@ -1,0 +1,20 @@
+electron-builder.yml
+  h_7f20b2a03eb3b6 3-7,16-27
+package-lock.json
+  h_7f20b2a03eb3b6 21,30,33,183,193,227,293,1226,2118,2132,2145,2156,2174,2196,2261,2271,2282,2295,2307,3598,4422,5615,5952,6426,6433,6471,7157,7481,7675,7697
+package.json
+  h_7f20b2a03eb3b6 45,54,57,59-61
+scripts/after-pack.cjs
+  h_7f20b2a03eb3b6 1-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "42575dcaf2267b07a9b330c29390d1c2f6e15b21",
+  "prompts": {},
+  "humans": {
+    "h_7f20b2a03eb3b6": {
+      "author": "周康 <1412873631@qq.com>"
+    }
+  }
+}
